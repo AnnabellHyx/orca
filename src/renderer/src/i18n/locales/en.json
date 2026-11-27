@@ -26174,7 +26174,14 @@
       "placeholder": "Search",
       "placeholderScoped": "Search {{path}}",
       "textInWorkspace": "Text in workspace",
-      "refine": "Too many matches"
+      "refine": "Too many matches",
+      "searchText": "Search text",
+      "searching": "Searching…",
+      "noFiles": "No files",
+      "noMatches": "No matches",
+      "textMatchCountTruncated": "{{count}}+ text matches",
+      "textMatchCount_one": "{{count}} text match",
+      "textMatchCount_other": "{{count}} text matches"
     }
   },
   "sparsePreset": {
@@ -26507,7 +26514,8 @@
       "includeSummary": "Include: {{patterns}}",
       "excludeSummary": "Exclude: {{patterns}}"
     },
-    "unavailable": "Not available here"
+    "unavailable": "Not available here",
+    "textTooLong": "Search text is too long"
   },
   "workspaceDeletion": {
     "preferenceSaveFailed": "Could not save deletion preference",
