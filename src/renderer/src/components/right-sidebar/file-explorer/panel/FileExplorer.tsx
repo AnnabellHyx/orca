@@ -17,7 +17,10 @@ import { useFileExplorerRootNavigation } from '../navigation/use-file-explorer-r
 import { useFileExplorerScopeTransition } from '../navigation/use-file-explorer-scope-transition'
 import { basename } from '@/lib/path'
 import { isGitRepoKind } from '../../../../../../shared/repository/repo-kind'
-import { getVisibleFileExplorerWorktreePath } from '../navigation/file-explorer-reset'
+import {
+  getListeningFileExplorerWorktreePath,
+  getVisibleFileExplorerWorktreePath
+} from '../navigation/file-explorer-reset'
 import { FileExplorerBackgroundMenu } from './FileExplorerBackgroundMenu'
 import { FileExplorerFilesTreePane } from '../tree/FileExplorerFilesTreePane'
 import { FileExplorerToolbar } from './FileExplorerToolbar'
@@ -88,6 +91,15 @@ function FileExplorerFiles(): React.JSX.Element {
     rightSidebarOpen,
     worktreePath
   })
+  const isLocalHost = useAppStore(
+    (s) => getFileExplorerOperationOwnerFromState(s, s.activeWorktreeId).kind === 'local'
+  )
+  const listeningFilesWorktreePath = getListeningFileExplorerWorktreePath({
+    rightSidebarOpen,
+    worktreePath,
+    searchActive,
+    isLocalHost
+  })
   const repoName = activeRepo?.displayName ?? (worktreePath ? basename(worktreePath) : '')
   const activeRepoSupportsGit = activeRepo ? isGitRepoKind(activeRepo) : false
 
@@ -143,6 +155,7 @@ function FileExplorerFiles(): React.JSX.Element {
     activeRepo,
     worktreePath,
     visibleFilesWorktreePath,
+    listeningFilesWorktreePath,
     displayRootPath,
     effectiveExpanded,
     expanded,
