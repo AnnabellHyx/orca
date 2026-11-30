@@ -31,7 +31,11 @@ import {
 } from './runtime-environment-remove-handler'
 import { callRuntimeEnvironment } from '../requests/runtime-environment-transport-routing'
 import { rendererOrchestrationEnvelope } from '../connections/runtime-environment-shared-control-envelope'
-import { getRuntimeEnvironmentStatus } from '../status/runtime-environment-status-probe'
+import {
+  getPassiveRuntimeEnvironmentStatus,
+  getRuntimeEnvironmentStatus,
+  type RuntimeEnvironmentPassiveStatusArgs
+} from '../status/runtime-environment-status-probe'
 import { noteRuntimeEnvironmentConnectRequested } from '../pairing/runtime-environment-pairing-refusal-registry'
 import { publicRuntimeEnvironmentWithHostKey } from '../catalog/runtime-environment-host-key'
 import { withWslOrcadAccountEnv } from '../../../wsl/orcad/wsl-orcad-account-env'
@@ -153,18 +157,14 @@ function registerPassiveStatusHandler(getUserDataPath: () => string): void {
     'runtimeEnvironments:getStatus',
     async (
       _event,
-      args: { selector: string; timeoutMs?: number; observeOnly?: true; force?: true }
+      args: RuntimeEnvironmentPassiveStatusArgs
     ): Promise<RuntimeRpcResponse<RuntimeStatus>> => {
-      const environment = await resolveEnvironment(getUserDataPath(), args.selector)
+      const userDataPath = getUserDataPath()
+      const environment = await resolveEnvironment(userDataPath, args.selector)
       if (isRuntimeEnvironmentManuallyDisconnected(environment.id)) {
         return manuallyDisconnectedResponse(environment)
       }
-      const response = await getRuntimeEnvironmentStatus(
-        getUserDataPath(),
-        environment.id,
-        args.timeoutMs,
-        { observeOnly: args.observeOnly, force: args.force }
-      )
+      const response = await getPassiveRuntimeEnvironmentStatus(userDataPath, environment.id, args)
       observeWslOrcadHostResponse(environment.id, 'status.get', response)
       if (isRuntimeEnvironmentManuallyDisconnected(environment.id)) {
         return manuallyDisconnectedResponse(environment)
