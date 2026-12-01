@@ -23846,10 +23846,8 @@
         "failed": "Could not switch agent"
       },
       "needsYou": {
-        "youAnswered": "You: {{answer}}",
         "tag": "Needs you",
-        "reply": "Reply",
-        "openItem": "Open item"
+        "open": "Open"
       },
       "botFold": {
         "count": "{{count}} updates",
