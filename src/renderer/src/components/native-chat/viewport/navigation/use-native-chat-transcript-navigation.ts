@@ -28,6 +28,7 @@ import type { NativeChatTranscriptSlot } from '../../conversation/slots/native-c
 import { nativeChatRailJumpStep, useNativeChatHistoryJump } from './use-native-chat-history-jump'
 import { useNativeChatRailJumpLanding } from './use-native-chat-rail-jump-landing'
 import { useNativeChatReadingPosition } from './use-native-chat-reading-position'
+import { useNativeChatItemAnswerScope } from '../../bot-items/native-chat-item-answer-target'
 import type { NativeChatAlignEdge } from '../virtualization/use-native-chat-viewport-align'
 
 type NavigationRequest =
@@ -253,8 +254,15 @@ export function useNativeChatNavigation({
     }
   }, [isVisible, restoring, startHistoryJump, subagentId])
   const linkTarget = useBotLinkItemTarget((state) => state.target)
+  const answerScope = useNativeChatItemAnswerScope()?.draftScopeKey
   useEffect(() => {
-    if (isVisible && readPhase === 'ready' && linkTarget && linkTarget.sessionId === sessionId) {
+    if (
+      isVisible &&
+      readPhase === 'ready' &&
+      linkTarget &&
+      linkTarget.sessionId === sessionId &&
+      (linkTarget.answerScope === undefined || linkTarget.answerScope === answerScope)
+    ) {
       const itemId = linkTarget.itemId
       if (itemId === undefined) {
         consumeBotLinkItem(linkTarget)
@@ -278,6 +286,7 @@ export function useNativeChatNavigation({
     isVisible,
     readPhase,
     linkTarget,
+    answerScope,
     sessionId,
     startHistoryJump,
     beginNavigation,

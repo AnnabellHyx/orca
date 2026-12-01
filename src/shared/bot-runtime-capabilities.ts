@@ -122,10 +122,8 @@ export const BOTS_CREATE_OFFER_DESTINATION_RUNTIME_CAPABILITY =
   'bots.create-offer-destination.v1' as const
 export const BOTS_REMOTE_OFFER_ACCEPT_RUNTIME_CAPABILITY = 'bots.remote-offer-accept.v1' as const
 
-// Host takes bots.items.owner.comment `answersOpenQuestion`: an answer refused unless its ask still waits.
-// A client answers an item's question from a chat only where this is advertised.
-export const BOTS_ITEM_ANSWER_OPEN_QUESTION_RUNTIME_CAPABILITY =
-  'bots.item-answer-open-question.v1' as const
+// Host takes bots.items.owner.comment `answerLine` and checks that exact line in the write transaction.
+export const BOTS_ITEM_ANSWER_LINE_RUNTIME_CAPABILITY = 'bots.item-answer-line.v1' as const
 
 export const BOT_RUNTIME_CAPABILITIES = [
   BOTS_GROUPS_RUNTIME_CAPABILITY,
@@ -160,5 +158,5 @@ export const BOT_RUNTIME_CAPABILITIES = [
   BOTS_CREATE_OFFER_AGENT_RUNTIME_CAPABILITY,
   BOTS_CREATE_OFFER_DESTINATION_RUNTIME_CAPABILITY,
   BOTS_REMOTE_OFFER_ACCEPT_RUNTIME_CAPABILITY,
-  BOTS_ITEM_ANSWER_OPEN_QUESTION_RUNTIME_CAPABILITY
+  BOTS_ITEM_ANSWER_LINE_RUNTIME_CAPABILITY
 ] as const
