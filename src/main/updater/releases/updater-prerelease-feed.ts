@@ -43,6 +43,11 @@ export type FetchNewerReleaseTagOptions = {
   /** User update delay: only releases public at least this long are offered. */
   minReleaseAgeMs?: number
   minimumVersion?: string
+  /**
+   * Only tags strictly newer than this are probed or returned (e.g. an update already offered).
+   * Channel, delay, minimum and daemon-protocol decisions still use currentVersion, as a real check does.
+   */
+  minExclusiveVersion?: string
   now?: number
   /** Defaults to the running build's protocol; candidates below it are never offered. */
   runningDaemonProtocolVersion?: number
@@ -106,6 +111,10 @@ export async function fetchNewerReleaseTagsWithReadiness(
   }
 
   const minimum = options.minimumVersion
+  const floor = options.minExclusiveVersion
+  // Filtering just before readiness probes skips manifest/asset requests for releases that cannot be returned.
+  const aboveFloor = (list: ReleaseFeedTag[]): ReleaseFeedTag[] =>
+    floor ? list.filter(({ version }) => compareVersions(version, floor) > 0) : list
   const candidates = (list: ReleaseFeedTag[]): ReleaseFeedTag[] => {
     const channel = selectChannelCandidates(list, includePrerelease, options.releaseFilter)
     return minimum
@@ -121,7 +130,12 @@ export async function fetchNewerReleaseTagsWithReadiness(
   const channelCandidates = candidates(tags)
   if (!options.minReleaseAgeMs || options.minReleaseAgeMs <= 0) {
     if (channelCandidates.length || !minimum) {
-      return resolveNewerReleaseTags(channelCandidates, currentVersion, maxTags, resolveOptions)
+      return resolveNewerReleaseTags(
+        aboveFloor(channelCandidates),
+        currentVersion,
+        maxTags,
+        resolveOptions
+      )
     }
     const older = await fetchOlderReleaseTags(
       (list) => candidates(list).length > 0,
@@ -129,7 +143,7 @@ export async function fetchNewerReleaseTagsWithReadiness(
       options
     )
     return resolveNewerReleaseTags(
-      candidates(mergeDatedReleaseTags(tags, older ?? [])),
+      aboveFloor(candidates(mergeDatedReleaseTags(tags, older ?? []))),
       currentVersion,
       maxTags,
       resolveOptions
@@ -170,7 +184,7 @@ export async function fetchNewerReleaseTagsWithReadiness(
   )
   const bypassDelayForMinimum = minimum !== undefined && eligible.length === 0
   const result = await resolveNewerReleaseTags(
-    bypassDelayForMinimum ? allCandidates.toReversed() : eligible,
+    aboveFloor(bypassDelayForMinimum ? allCandidates.toReversed() : eligible),
     currentVersion,
     bypassDelayForMinimum ? 1 : maxTags,
     resolveOptions
