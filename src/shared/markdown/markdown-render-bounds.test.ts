@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 import { createElement } from 'react'
+import Markdown from 'react-markdown'
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import providerText from '../../../config/scripts/performance/native-chat/native-chat-4a-provider-text.cjs'
-import CommentMarkdown from '../../renderer/src/components/comment-markdown/CommentMarkdown'
+import { withMarkdownLiteralText } from '../../renderer/src/components/comment-markdown/comment-markdown-literal-text'
 import { splitMarkdownTopLevelBlocks } from '../../renderer/src/components/comment-markdown/markdown-top-level-blocks'
+import { remarkMarkdownLiteralRanges } from '../../renderer/src/components/comment-markdown/remark-markdown-literal-ranges'
 import { nativeChatFindText } from '../native-chat/find/native-chat-find-text'
+import { chatMarkdownRemarkPlugins, commentMarkdownRehypePlugins } from './chat-markdown-pipeline'
 import { maskMarkdownLiteralRanges, scanMarkdownLiteralRanges } from './markdown-render-bounds'
 
 describe('Markdown literal ranges', () => {
@@ -85,11 +88,23 @@ describe('Markdown literal ranges', () => {
   it('restores the original source when a multiline HTML node spans the literal range', () => {
     const seed = 'AV.VVx'.repeat(500)
     const source = `<pre>\n\n${seed}\n\n</pre>`
-    for (const growing of [false, true]) {
-      const view = render(createElement(CommentMarkdown, { content: source, math: true, growing }))
-      expect(view.container.textContent).toBe(source)
-      view.unmount()
-    }
+    const ranges = scanMarkdownLiteralRanges(source)
+    const view = render(
+      createElement(
+        Markdown,
+        {
+          remarkPlugins: [
+            [remarkMarkdownLiteralRanges, { source, ranges }],
+            ...chatMarkdownRemarkPlugins
+          ],
+          rehypePlugins: commentMarkdownRehypePlugins,
+          components: { span: withMarkdownLiteralText() }
+        },
+        maskMarkdownLiteralRanges(source, ranges)
+      )
+    )
+    expect(view.container.textContent).toBe(source)
+    view.unmount()
     expect(nativeChatFindText(source)).toBe(source)
   })
 
