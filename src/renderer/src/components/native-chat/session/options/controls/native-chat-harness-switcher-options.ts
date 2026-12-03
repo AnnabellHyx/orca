@@ -8,12 +8,10 @@ import type {
 import type { AgentSessionPendingProviderSwitchSummary } from '../../../../../../../shared/agent-session/agent-session-wire'
 import { agentPickerEffectiveChoices } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-effective-choices'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
-import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
-import type { StructuredAgentSessionTargetSelection } from '../../../../../../../shared/agent-session/requests/structured-agent-session-send-mutation'
-import {
-  nativeChatSessionChoiceShortLabel,
-  type NativeChatSessionOptionSay
-} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+import type {
+  SessionOptionDescriptor,
+  SessionOptionValue
+} from '../../../../../../../shared/native-chat/input/native-chat-session-options'
 
 export function switchOptionsFromChoices(
   choices: AgentDedicatedChoices
@@ -150,33 +148,48 @@ export function buildHarnessSwitcherChatEntries(
   return filtered
 }
 
-export function harnessSwitchOptionsLabel(
-  targetSelection: StructuredAgentSessionTargetSelection | undefined,
-  pendingSwitch: AgentSessionPendingProviderSwitchSummary | null,
-  liveOptionsLabel: string,
-  say: NativeChatSessionOptionSay
-): string {
-  if (targetSelection) {
-    return targetSelection.options?.effort ?? ''
-  }
-  if (!pendingSwitch) {
-    return liveOptionsLabel
-  }
-  return pendingSwitch.effort
-    ? nativeChatSessionChoiceShortLabel(
-        { value: pendingSwitch.effort, label: pendingSwitch.effort },
-        say,
-        'effort'
-      )
-    : ''
-}
-
-export function switchModelLabel(
-  entry: AgentPickerEntry,
-  choices: AgentDedicatedChoices
-): string | undefined {
-  if (typeof choices.model !== 'string' || !entry.catalog || !('models' in entry.catalog)) {
+/**
+ * The live agent's pane in the switcher: its session's current model and inline options as a
+ * draft, and edits applied back to the session. Undefined when the model is an action, not a list.
+ */
+export function liveHarnessModelPane(
+  agent: AgentPickerEntry['agent'] | null,
+  model: SessionOptionDescriptor,
+  options: readonly SessionOptionDescriptor[],
+  onSetOption: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+): { draft: AgentPickerDraft; apply: (draft: AgentPickerDraft) => void } | undefined {
+  if (!agent || model.kind.type !== 'select' || model.action) {
     return undefined
   }
-  return entry.catalog.models.find((item) => item.id === choices.model)?.label
+  const currentModel = model.fallbackModel ?? model.kind.currentValue
+  const inline = options.filter(isInlineHarnessOptionRow)
+  const current = new Map(
+    inline.map((option) => [option.id, String(option.kind.currentValue ?? '')] as const)
+  )
+  const draft: AgentPickerDraft = {
+    agent,
+    surface: 'chat',
+    choices: {
+      ...(currentModel ? { model: currentModel } : {}),
+      options: Object.fromEntries([...current].filter(([, value]) => value))
+    }
+  }
+  const apply = (next: AgentPickerDraft) => {
+    // While a switched-to session starts, its options aren't settable yet; the list stays put.
+    if (!model.settable) {
+      return
+    }
+    const nextModel = next.choices.model
+    if (typeof nextModel === 'string' && nextModel && nextModel !== currentModel) {
+      onSetOption(model, nextModel)
+    }
+    for (const option of inline) {
+      const value = next.choices.options?.[option.id]
+      if (typeof value !== 'string' || value === current.get(option.id)) {
+        continue
+      }
+      onSetOption(option, option.kind.type === 'boolean' ? value === 'true' : value)
+    }
+  }
+  return { draft, apply }
 }
