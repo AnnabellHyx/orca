@@ -3,6 +3,7 @@ import type { AgentMessageSource } from '../../shared/agent-session/journal/agen
 import { chatMailPlace } from '../external-conversations/external-conversation-links'
 import * as botGroups from '../bots/bot-group-runtime'
 import * as botGroupRemote from '../bots/bot-group-remote-answers'
+import { withoutBotHandover } from '../bots/bot-side-chat-handover'
 import { chatReplyFollowUp } from './rpc/methods/orchestration/messaging/reply-follow-up'
 import type { SessionOptionValue } from '../../shared/native-chat/input/native-chat-session-options'
 import { botSessionHooks } from '../bots/bot-turn-ended'
@@ -94,7 +95,7 @@ class OrcaRuntimeService extends OrcaRuntimeWithRelayHostNotices {
     const { forgetPairedServerAsksOf } =
       await import('./orchestration/federation/paired-server-asks/paired-server-ask-removal')
     forgetPairedServerAsksOf(this, botId)
-    return botGroups.runtimeBotGroups(this).removeBot(botId)
+    return withoutBotHandover(botId, () => botGroups.runtimeBotGroups(this).removeBot(botId))
   }
 
   /** Moves a bot's saved tool values out of its folder and Claude's config before its CLI runs. */

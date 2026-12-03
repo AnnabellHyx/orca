@@ -22,7 +22,8 @@ import {
   resolveBotHomeNoticeTarget,
   resolveChatRoot,
   shortNoticeHash,
-  sideChatLabel
+  sideChatLabel,
+  sideChatSubjectName
 } from './bot-side-chat-work'
 
 const REASON_MAX_CHARS = 500
@@ -89,10 +90,7 @@ export async function notifySideChatTurnFailure(
       return false
     }
     const title = (record ?? store?.getRecord(chatRoot))?.conversationName ?? null
-    const subjectTitle = cleanInlineText(title, 50)
-    const subject = subjectTitle
-      ? `Side chat "${subjectTitle}" failed a turn`
-      : `Side chat ${chatRoot.slice(0, 8)} failed a turn`
+    const subject = `Side chat ${sideChatSubjectName(chatRoot, title)} failed a turn`
     const reasonText = cleanInlineText(detail.reason, REASON_MAX_CHARS)
     const workLines = formatSideChatWorkLines({
       items: work.items,

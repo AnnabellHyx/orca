@@ -175,7 +175,9 @@ export async function closeStructuredSessionsForWorktree(
     const surface = host ? captureStructuredSessionSurface(host, session.sessionId, runtime) : null
     const outcome = await closeStructuredAgentSessionChild(session.sessionId, {
       ...(runtime ? { runtime } : {}),
-      surface
+      surface,
+      // Teardown removes the workspace itself (including during bot deletion); never wake Home Chat.
+      skipBotHandover: true
     })
     if (outcome.stopped) {
       progress.closed += 1

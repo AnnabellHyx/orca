@@ -39,6 +39,7 @@ import { dispatchReportMailbox } from '../runtime/orchestration/workers/reports/
 import { settleBotRequestFailure } from '../runtime/rpc/methods/orchestration/messaging/bot-request-outcome'
 import { botChatSessions } from './bot-chat-session'
 import { closeReplacedBotChat, handOverReplacedBotChatRuns } from './bot-chat-replacement'
+import { handOverBotChatToHome, withoutBotHandover } from './bot-side-chat-handover'
 import { BotItemsStore } from './bot-items-store'
 import type { BotItemsRemote } from './bot-items-ops'
 
@@ -96,6 +97,7 @@ function makeFakeHost(
         }
       | undefined
     usageLimitDisposition?: 'pending' | 'ended' | 'ambiguous'
+    clearedFrom?: Map<string, string>
   } = {}
 ) {
   const retired = new Set<string>()
@@ -106,6 +108,9 @@ function makeFakeHost(
     listRecords: () => [...records.values()],
     listConversations: () => [...records.values()],
     lineageRevision: () => revision,
+    ...(options.clearedFrom
+      ? { latestClearedFrom: (id: string) => options.clearedFrom!.get(id) ?? null }
+      : {}),
     isSessionTabRetired: (id: string) => retired.has(id),
     isSessionTabVisible: (id: string) => records.has(id) && !retired.has(id),
     readOnly: false
@@ -469,7 +474,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
         )
       ]
     ])
-    const { host } = makeFakeHost(records)
+    const clearedFrom = new Map<string, string>()
+    const { host } = makeFakeHost(records, { clearedFrom })
     setStructuredAgentSessionHost(host)
 
     const sideRun = db.createRun({
@@ -555,6 +561,72 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(nextHomeMessages).toHaveLength(1)
     expect(nextHomeMessages[0]?.subject).toContain('Inherited active workers')
     expect(notified.at(-1)).toEqual([formatOrcaSessionAddress(nextHome), 'status'])
+
+    // 3. Direct close of a /clear'd side chat resolves its canonical root for open items,
+    //    automation retargeting, and notice labeling; skipBotHandover/withoutBotHandover stay silent.
+    const CLEARED_ROOT = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1205')
+    const CLEARED_CHILD = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1206')
+    clearedFrom.set(CLEARED_CHILD, CLEARED_ROOT)
+    records.set(
+      CLEARED_CHILD,
+      agentSessionConversationView(
+        agentSessionRecordFixture({
+          sessionId: CLEARED_CHILD,
+          conversationName: 'Cleared lane',
+          location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) }
+        })
+      )
+    )
+    itemsStore = BotItemsStore.open(join(tmpDir, 'bot-items-direct.sqlite'))
+    const createdItem = itemsStore.add(
+      {
+        title: 'Track cleared lane follow-up',
+        status: 'waiting',
+        ownerBotId: bot.id,
+        chatId: CLEARED_ROOT,
+        source: { kind: 'chat', title: 'Cleared lane' },
+        links: [{ kind: 'automation', ref: 'auto-cleared-1' }]
+      },
+      { kind: 'bot', botId: bot.id, chatId: CLEARED_ROOT }
+    )
+    expect(createdItem.uid).toBeTruthy()
+    const updatedAutos: { id: string; bot: unknown }[] = []
+    Object.assign(runtime, {
+      botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
+      showAutomation: (id: string) =>
+        id === 'auto-cleared-1'
+          ? {
+              id,
+              name: 'Wait on cleared lane',
+              enabled: true,
+              bot: {
+                botId: bot.id,
+                runsIn: 'chat' as const,
+                chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+              }
+            }
+          : null,
+      updateAutomation: async (id: string, patch: { bot?: unknown }) => {
+        updatedAutos.push({ id, bot: patch.bot })
+      }
+    })
+    const beforeClearedCount = messagesFor(db, nextHome).length
+    const closedCleared = await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })
+    expect(closedCleared.stopped).toBe(true)
+    expect(updatedAutos).toEqual([{ id: 'auto-cleared-1', bot: { botId: bot.id, runsIn: 'chat' } }])
+    const afterCleared = messagesFor(db, nextHome)
+    expect(afterCleared).toHaveLength(beforeClearedCount + 1)
+    expect(afterCleared.at(-1)?.body).toContain(`chat:${CLEARED_ROOT}`)
+    expect(afterCleared.at(-1)?.body).toContain('Track cleared lane follow-up')
+
+    const suppressed = await withoutBotHandover(bot.id, () =>
+      handOverBotChatToHome(runtime, currentBot, {
+        sessionIds: [CLEARED_ROOT],
+        chatId: CLEARED_ROOT,
+        reason: 'closed'
+      })
+    )
+    expect(suppressed).toEqual({ handedOver: false, targetSessionId: null, notified: false })
   })
 
   it('notifies Home Chat once on unrecovered side-chat turn failure, deduplicates while unread, and stays silent on auto-resuming usage-limit pauses', async () => {

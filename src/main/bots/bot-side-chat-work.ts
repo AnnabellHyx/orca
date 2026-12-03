@@ -16,14 +16,8 @@ import type { BotItemRecord } from './bot-items-schema'
 
 const NOTICE_LIMIT = 10
 const TITLE_MAX = 80
-const ITEM_STATUS_LABELS: Readonly<Record<BotItemStatus, string>> = {
-  planned: 'planned',
-  working: 'in progress',
-  waiting: 'waiting',
-  needs_you: 'needs you',
-  done: 'done',
-  canceled: 'canceled'
-}
+const itemStatusLabel = (status: BotItemStatus): string =>
+  status === 'working' ? 'in progress' : status.replace('_', ' ')
 
 export type ActiveDispatchSummary = { id: string; title: string | null }
 export type SideChatActiveWork = {
@@ -47,10 +41,13 @@ export function cleanInlineText(text: string | null | undefined, maxChars: numbe
       : cleaned
 }
 
-export function sideChatLabel(chatId: string, chatTitle: string | null | undefined): string {
+export const sideChatLabel = (chatId: string, chatTitle: string | null | undefined): string => {
   const title = cleanInlineText(chatTitle, TITLE_MAX)
   return title ? `"${title}" (chat:${chatId})` : `chat:${chatId}`
 }
+
+export const sideChatSubjectName = (chatId: string, chatTitle: string | null | undefined): string =>
+  cleanInlineText(chatTitle, 50) ? `"${cleanInlineText(chatTitle, 50)}"` : chatId.slice(0, 8)
 
 export const resolveChatRoot = (sessionId: string): string =>
   isOrcaSessionId(sessionId) ? canonicalOrcaSessionId(sessionId) : sessionId
@@ -60,13 +57,10 @@ export function collectCandidateOrcaIds(
   chatId?: string
 ): OrcaSessionId[] {
   const ids = new Set<OrcaSessionId>()
-  for (const raw of [...sessionIds, ...(chatId ? [chatId] : [])]) {
+  for (const raw of chatId ? [...sessionIds, chatId] : sessionIds) {
     if (isOrcaSessionId(raw)) {
       ids.add(raw)
-      const root = canonicalOrcaSessionId(raw)
-      if (isOrcaSessionId(root)) {
-        ids.add(root)
-      }
+      ids.add(canonicalOrcaSessionId(raw))
     }
   }
   return [...ids]
@@ -105,16 +99,15 @@ function hasPendingRunActivity(db: OrchestrationDb, runIds: readonly string[]): 
   if (runIds.length === 0) {
     return false
   }
-  const unreadMail = db.db
-    .prepare(
-      `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?))
-       AND read = 0 AND delivery_contract = 'current_delivery' LIMIT 1`
-    )
-    .get(JSON.stringify(runIds.map((id) => `run:${id}`)))
-  if (unreadMail !== undefined) {
-    return true
-  }
+  const hasUnread =
+    db.db
+      .prepare(
+        `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?))
+         AND read = 0 AND delivery_contract = 'current_delivery' LIMIT 1`
+      )
+      .get(JSON.stringify(runIds.map((id) => `run:${id}`))) !== undefined
   return (
+    hasUnread ||
     db.db
       .prepare(
         `SELECT 1 FROM question_threads
@@ -160,10 +153,16 @@ export async function readSideChatActiveWork(
   if (!options.includeItems) {
     return { runIds, workers, hasActiveRuns, items: [], totalItems: 0, automationIds: [] }
   }
+  const itemChatIds = [...new Set([...fromIds, chatId])]
   const store = await runtime.botItems?.existingStore?.().catch(() => null)
   const listed = store
     ? await store
-        .list({ botId, statuses: BOT_ITEM_OPEN_STATUSES, chatIds: [chatId], limit: NOTICE_LIMIT })
+        .list({
+          botId,
+          statuses: BOT_ITEM_OPEN_STATUSES,
+          chatIds: itemChatIds,
+          limit: NOTICE_LIMIT
+        })
         .catch(() => null)
     : null
   if (!listed || listed.items.length === 0) {
@@ -205,24 +204,22 @@ export function formatSideChatWorkLines(input: {
         ? ` (+${input.totalItems - input.items.length} more)`
         : ''
     const summary = input.items
-      .map((item) => {
-        const title = cleanInlineText(item.title, TITLE_MAX)
-        return `#${item.number}${title ? ` "${title}"` : ''} (${ITEM_STATUS_LABELS[item.status]})`
+      .map((i) => {
+        const t = cleanInlineText(i.title, TITLE_MAX)
+        return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
       })
       .join(', ')
     lines.push(`Open items: ${summary}${more}.`)
   }
   if (input.workers.length > 0) {
-    const summary = input.workers
-      .map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`))
-      .join(', ')
-    lines.push(`Active workers: ${summary}.`)
+    lines.push(
+      `Active workers: ${input.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
+    )
   }
   if (input.automations?.length) {
-    const summary = input.automations
-      .map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`)
-      .join(', ')
-    lines.push(`Active waits/automations routed here: ${summary}.`)
+    lines.push(
+      `Active waits/automations routed here: ${input.automations.map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`).join(', ')}.`
+    )
   }
   return lines
 }

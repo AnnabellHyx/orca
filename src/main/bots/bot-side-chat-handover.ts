@@ -8,7 +8,6 @@ import { handOverCoordinatorChatRuns } from '../runtime/orchestration/db/runs/ru
 import { botOfSession } from './bot-session-tabs'
 import {
   botSideChatRoot,
-  cleanInlineText,
   collectCandidateOrcaIds,
   formatSideChatWorkLines,
   postSideChatNotice,
@@ -16,7 +15,8 @@ import {
   resolveBotHomeNoticeTarget,
   resolveChatRoot,
   shortNoticeHash,
-  sideChatLabel
+  sideChatLabel,
+  sideChatSubjectName
 } from './bot-side-chat-work'
 
 export type BotChatHandoverReason = 'deleted' | 'closed' | 'replaced'
@@ -35,6 +35,20 @@ export type BotChatHandoverResult = {
 }
 
 const EMPTY: BotChatHandoverResult = { handedOver: false, targetSessionId: null, notified: false }
+const suppressedBotHandovers = new Map<string, number>()
+
+/** Suppresses side-chat handover for a bot being deleted so teardown never wakes Home Chat. */
+export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>): Promise<T> {
+  suppressedBotHandovers.set(botId, (suppressedBotHandovers.get(botId) ?? 0) + 1)
+  try {
+    return await fn()
+  } finally {
+    const next = (suppressedBotHandovers.get(botId) ?? 1) - 1
+    void (next <= 0
+      ? suppressedBotHandovers.delete(botId)
+      : suppressedBotHandovers.set(botId, next))
+  }
+}
 
 /** Captures a closing non-Home bot side chat before its surface retires and returns its handover callback. */
 export function prepareClosingBotSideChatHandover(
@@ -50,7 +64,8 @@ export function prepareClosingBotSideChatHandover(
   }
   const bot = botOfSession(runtime.bots, sessionId, host)
   const record = bot ? host.deps.store.getConversation(sessionId) : null
-  if (!bot || !botSideChatRoot(bot, sessionId, runtime.lookAround, record)) {
+  const chatRoot = bot ? botSideChatRoot(bot, sessionId, runtime.lookAround, record) : null
+  if (!bot || !chatRoot || suppressedBotHandovers.has(bot.id)) {
     return null
   }
   const chatTitle = record?.conversationName ?? null
@@ -59,6 +74,7 @@ export function prepareClosingBotSideChatHandover(
   return () =>
     handOverBotChatToHome(fullRuntime, bot, {
       sessionIds: [sessionId],
+      chatId: chatRoot,
       chatTitle,
       reason: 'closed'
     })
@@ -92,8 +108,7 @@ async function handOverItemLinkedAutomations(
       continue
     }
     if (!automation.bot.chat.homeIfGone && typeof runtime.updateAutomation === 'function') {
-      const nextBot = { ...automation.bot }
-      delete nextBot.chat
+      const { chat: _drop, ...nextBot } = automation.bot
       await runtime.updateAutomation(automation.id, { bot: nextBot }).catch((error: unknown) => {
         console.warn('[bots] could not retarget side-chat automation to Home Chat', id, error)
       })
@@ -108,9 +123,13 @@ export async function handOverBotChatToHome(
   bot: Bot,
   input: BotChatHandoverInput
 ): Promise<BotChatHandoverResult> {
+  if (suppressedBotHandovers.has(bot.id)) {
+    return EMPTY
+  }
   try {
     const fromIds = collectCandidateOrcaIds(input.sessionIds, input.chatId)
-    const chatId = input.chatId ?? fromIds[0]
+    const rawChatId = input.chatId ?? fromIds[0]
+    const chatId = rawChatId ? resolveChatRoot(rawChatId) : undefined
     if (!chatId) {
       return EMPTY
     }
@@ -153,11 +172,10 @@ export async function handOverBotChatToHome(
     if (db.getMessageById(noticeId)) {
       return { handedOver, targetSessionId: target, notified: false }
     }
-    const subjectTitle = cleanInlineText(input.chatTitle, 50)
     const subject =
       input.reason === 'replaced'
         ? 'Inherited active workers from replaced Home Chat'
-        : `Side chat ${subjectTitle ? `"${subjectTitle}"` : chatId.slice(0, 8)} ${input.reason === 'deleted' ? 'was deleted' : 'closed'}`
+        : `Side chat ${sideChatSubjectName(chatId, input.chatTitle)} ${input.reason === 'deleted' ? 'was deleted' : 'closed'}`
     const label = sideChatLabel(chatId, input.chatTitle)
     const lead =
       input.reason === 'replaced'
