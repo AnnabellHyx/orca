@@ -29,7 +29,7 @@ type AgyTerminal = {
 }
 
 /** The account one agy invocation runs on, and the conversation that invocation reported. */
-type AgyTerminalNote = { account: string; conversationId: string | null }
+type AgyTerminalNote = { account: string; conversationId: string | null; exit: () => void }
 
 export type AntigravityHostSwitch = {
   from: string | null
@@ -108,7 +108,11 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
   /** The terminal's command finished or the terminal exited: a later agy there launches on the
    *  account selected then. */
   protected forgetAgyInvocation(ptyId: string): void {
-    this.agyTerminalNotes.delete(ptyId)
+    const noted = this.agyTerminalNotes.get(ptyId)
+    if (noted) {
+      this.agyTerminalNotes.delete(ptyId)
+      noted.exit()
+    }
   }
 
   /** One plan at a time, in switch order; a failed plan never fails the switch, already saved. */
@@ -129,13 +133,12 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
     const off = (await this.listAgyTerminals(from)).filter(
       (terminal) => terminal.account !== change.to
     )
-    const accountEmails: Record<string, string> = {}
-    for (const account of [from, change.to, ...off.map((terminal) => terminal.account)]) {
-      const email = account === NO_ACCOUNT ? null : AGY_HOST_SELECTION.email(account)
-      if (email) {
-        accountEmails[account] = email
-      }
-    }
+    const accountEmails = Object.fromEntries(
+      [from, change.to, ...off.map((terminal) => terminal.account)].flatMap((account) => {
+        const email = account === NO_ACCOUNT ? null : AGY_HOST_SELECTION.email(account)
+        return email ? [[account, email]] : []
+      })
+    )
     // Sent even when empty: a window's open question about an earlier switch is answered by this one.
     const runningTerminals: AntigravityAccountSelectionChange = {
       previousAccountId: change.from,
@@ -180,7 +183,9 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
       return this.restartAgyTerminals(onPrevious)
     }
     // Nobody here can answer Ask, and a restart stops a turn mid-work: only an explicit choice does that.
-    const canRestart = onPrevious.filter((terminal) => this.agyTerminalRestartable(terminal)).length
+    const canRestart = onPrevious.filter(
+      (t) => this.restartRefusalBeforeStop(t.pty) === null
+    ).length
     if (canRestart > 0) {
       this.askedAgyMove = {
         from: move.from,
@@ -198,7 +203,7 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
   /** Restarts each terminal one at a time, resuming its conversation or starting a new one when
    *  none is known; says what it did. */
   private restartAgyTerminals(terminals: readonly AgyTerminal[]): ClaudeHostRunningSessionsMove {
-    const restart = terminals.filter((terminal) => this.agyTerminalRestartable(terminal))
+    const restart = terminals.filter((t) => this.restartRefusalBeforeStop(t.pty) === null)
     const fresh = restart.filter((terminal) => terminal.session === null).length
     // Why not awaited by the switch: each stop can take seconds, past the client's timeout.
     this.agyPaneRestarts = this.agyPaneRestarts
@@ -215,10 +220,6 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
       notMoved: terminals.length - restart.length,
       ...(fresh > 0 ? { fresh } : {})
     }
-  }
-
-  private agyTerminalRestartable(terminal: AgyTerminal): boolean {
-    return this.restartRefusalBeforeStop(terminal.pty) === null
   }
 
   private async restartAgyTerminal(
@@ -238,7 +239,7 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
         })
         return
       }
-      this.agyTerminalNotes.delete(ptyId)
+      this.forgetAgyInvocation(ptyId)
     } catch (error) {
       console.warn('[runtime] could not move a running agy terminal', { ptyId, error })
     }
@@ -276,7 +277,7 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
   private async listAgyTerminals(unnoted: string): Promise<AgyTerminal[]> {
     for (const ptyId of this.agyTerminalNotes.keys()) {
       if (!this.ptysById.get(ptyId)?.connected) {
-        this.agyTerminalNotes.delete(ptyId)
+        this.forgetAgyInvocation(ptyId)
       }
     }
     const listed: AgyTerminal[] = []
@@ -289,7 +290,7 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
       const foreign = paneKey ? await agyTerminalIsForeign(paneKey) : false
       const running = terminal && !foreign ? await this.agyInFront(ptyId) : false
       if (running === false) {
-        this.agyTerminalNotes.delete(ptyId)
+        this.forgetAgyInvocation(ptyId)
       }
       // An unreadable foreground keeps its note for the next switch, but nothing moves blind.
       if (!terminal || running !== true) {
@@ -304,9 +305,13 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
           conversationId === null ||
           noted.conversationId === conversationId)
       const account = sameInvocation ? noted.account : unnoted
+      if (!sameInvocation) {
+        noted?.exit()
+      }
       this.agyTerminalNotes.set(ptyId, {
         account,
-        conversationId: conversationId ?? noted?.conversationId ?? null
+        conversationId: conversationId ?? noted?.conversationId ?? null,
+        exit: sameInvocation && noted ? noted.exit : AGY_HOST_SELECTION.track(account)
       })
       listed.push({ ...terminal, account })
     }
@@ -316,10 +321,9 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
   /** Whether agy is in front: a shell there (from the cached name) needs no fresh process scan. */
   private async agyInFront(ptyId: string): Promise<boolean | 'unchecked' | 'team'> {
     const name = await this.ptyController?.getForegroundProcess(ptyId).catch(() => null)
-    if (name && isShellProcess(name.replace(/^-/, ''))) {
-      return false
-    }
-    return readAgentPaneForeground(this.ptyController, ptyId, 'antigravity')
+    return name && isShellProcess(name.replace(/^-/, ''))
+      ? false
+      : readAgentPaneForeground(this.ptyController, ptyId, 'antigravity')
   }
 
   private agyTerminalOf(pty: RuntimePtyWorktreeRecord): Omit<AgyTerminal, 'account'> | null {
@@ -341,14 +345,11 @@ export abstract class OrcaRuntimeWithAntigravityRunningPaneAccountMove extends O
       normalizeAgentProviderSession(
         record?.agent === 'antigravity' ? record.providerSession : undefined
       )
-    if (
-      !row &&
-      !session &&
-      pty.launchAgent !== 'antigravity' &&
-      pty.foregroundAgent !== 'antigravity'
-    ) {
-      return null
-    }
-    return { pty, session: session ?? null }
+    return row ||
+      session ||
+      pty.launchAgent === 'antigravity' ||
+      pty.foregroundAgent === 'antigravity'
+      ? { pty, session: session ?? null }
+      : null
   }
 }

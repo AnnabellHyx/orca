@@ -28,11 +28,14 @@ function lacksAntigravitySessionBus(env: NodeJS.ProcessEnv): boolean {
 
 /** `isAntigravityFileStorageHost` and `isAntigravityContainerOrWslHost` together, read without
  *  blocking: where agy keeps its login in its token file on Linux. */
-export async function antigravityUsesFileStoreAsync(env: NodeJS.ProcessEnv): Promise<boolean> {
-  if (await isAntigravityFileStorageHostAsync(env)) {
+export async function antigravityUsesFileStoreAsync(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+  if (await isAntigravityFileStorageHostAsync(env, platform)) {
     return true
   }
-  if (process.platform !== 'linux') {
+  if (platform !== 'linux') {
     return false
   }
   if (
@@ -49,20 +52,45 @@ export async function antigravityUsesFileStoreAsync(env: NodeJS.ProcessEnv): Pro
   return CONTAINER_OR_WSL_MARKERS.some(([, pattern], index) => pattern.test(texts[index] ?? ''))
 }
 
+const FILE_STORE_ENV_KEYS = new Set([
+  'SSH_TTY',
+  'SSH_CLIENT',
+  'SSH_CONNECTION',
+  'WSL_DISTRO_NAME',
+  'WSL_INTEROP'
+])
+
 /** agy keeps its login in a file, not a keyring, in a remote or WSL session. */
-export function forcesAntigravityFileStore(env: NodeJS.ProcessEnv): boolean {
-  return ['SSH_TTY', 'SSH_CLIENT', 'SSH_CONNECTION', 'WSL_DISTRO_NAME', 'WSL_INTEROP'].some(
-    (name) => Boolean(env[name])
-  )
+export function forcesAntigravityFileStore(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform !== 'win32') {
+    for (const name of FILE_STORE_ENV_KEYS) {
+      if (env[name]) {
+        return true
+      }
+    }
+    return false
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (value && FILE_STORE_ENV_KEYS.has(key.toUpperCase())) {
+      return true
+    }
+  }
+  return false
 }
 
 /** `isAntigravityFileStorageHost` without blocking. */
-export async function isAntigravityFileStorageHostAsync(env: NodeJS.ProcessEnv): Promise<boolean> {
-  if (forcesAntigravityFileStore(env)) {
+export async function isAntigravityFileStorageHostAsync(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+  if (forcesAntigravityFileStore(env, platform)) {
     return true
   }
   return (
-    process.platform === 'linux' &&
+    platform === 'linux' &&
     sessionBusAddressMissing(env) &&
     stat(sessionBusSocket()).then(
       (bus) => !bus.isSocket(),
@@ -71,10 +99,13 @@ export async function isAntigravityFileStorageHostAsync(env: NodeJS.ProcessEnv):
   )
 }
 
-export function isAntigravityFileStorageHost(env: NodeJS.ProcessEnv): boolean {
+export function isAntigravityFileStorageHost(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   return (
-    forcesAntigravityFileStore(env) ||
-    (process.platform === 'linux' && lacksAntigravitySessionBus(env))
+    forcesAntigravityFileStore(env, platform) ||
+    (platform === 'linux' && lacksAntigravitySessionBus(env))
   )
 }
 

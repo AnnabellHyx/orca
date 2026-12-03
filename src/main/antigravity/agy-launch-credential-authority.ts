@@ -6,6 +6,7 @@
 import { realpath as realpathAsync } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+import { envValue } from './antigravity-chat-credential'
 import { antigravityUsesFileStoreAsync } from './native-file-credentials'
 
 /** A launch reads agy's login from another home or credential store than the host's own. */
@@ -108,14 +109,21 @@ export async function agyLaunchIsForeign(
     platform = process.platform,
     hostEnv = process.env,
     hostHome = () => getAppEnvironment().getPath('home'),
-    usesFileStore = antigravityUsesFileStoreAsync,
+    usesFileStore = (targetEnv) => antigravityUsesFileStoreAsync(targetEnv, platform),
     realpath = realpathAsync
   }: HostCredentialAuthority = {}
 ): Promise<boolean> {
-  if (envToDelete.some((key) => ['HOME', 'USERPROFILE'].includes(key))) {
+  if (
+    envToDelete.some((key) =>
+      ['HOME', 'USERPROFILE'].includes(platform === 'win32' ? key.toUpperCase() : key)
+    )
+  ) {
     return true
   }
-  const home = platform === 'win32' ? (env.USERPROFILE ?? env.HOME) : (env.HOME ?? env.USERPROFILE)
+  const home =
+    platform === 'win32'
+      ? (envValue(env, 'USERPROFILE', platform) ?? envValue(env, 'HOME', platform))
+      : (env.HOME ?? env.USERPROFILE)
   if (home && !(await sameHome(home, hostHome(), platform, realpath))) {
     return true
   }

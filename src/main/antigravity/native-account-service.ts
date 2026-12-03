@@ -115,14 +115,6 @@ export class AntigravityAccountService {
     }
   }
 
-  /** The saved account agy's login holds; only where reading it raises no dialog (Windows). */
-  readLoginHolder(): Promise<string | null> {
-    return this.serialize(async () => {
-      const { vault, current } = await this.reconcile()
-      return current ? this.logins.view(vault, current).accountId : null
-    }, false)
-  }
-
   /** Reads agy's login even where that may raise a keychain dialog; only for an explicit request. */
   readCurrentAccount(): Promise<AntigravityAccountState> {
     return this.serialize(async () => this.state(await this.reconcile()))
@@ -179,18 +171,25 @@ export class AntigravityAccountService {
       if (!selected) {
         throw new Error('Antigravity account was not found.')
       }
-      const { readback } = await this.switchNative(selected, current, () =>
-        switched?.(vault.selectedAccountId ?? null)
-      )
+      const previous = vault.selectedAccountId ?? null
+      let reported = false
+      const { readback } = await this.switchNative(selected, current, () => {
+        reported = true
+        switched?.(previous)
+      })
       const latest = await this.store.read()
       if (
         !latest.accounts.some((account) => account.id === id && this.matches(account, readback))
       ) {
         throw new Error('Antigravity snapshots changed during selection; refresh before retrying.')
       }
+      const latestPrevious = latest.selectedAccountId ?? null
       latest.selectedAccountId = id
       this.updateSnapshot(latest, readback)
       await this.store.write(latest)
+      if (!reported && latestPrevious !== id) {
+        switched?.(latestPrevious)
+      }
       return this.state({ vault: latest, current: readback })
     })
   }
@@ -267,14 +266,21 @@ export class AntigravityAccountService {
   /** `quiet`: what the caller already read without a prompt, so it isn't read twice. */
   private async reconcile(selectedId?: string, quiet?: AntigravityQuietRead) {
     const native = await this.logins.read(quiet)
-    const current = await this.rewrittenLogins.identify(
-      native.current,
-      (await this.store.read()).accounts,
-      (account, login) => this.matches(account, login)
-    )
+    let vault = await this.store.read()
+    let current = native.current
+    if (
+      current &&
+      !current.identity &&
+      vault.accounts.some((account) => account.subject) &&
+      !vault.accounts.some((account) => this.matches(account, current!))
+    ) {
+      current = await this.rewrittenLogins.identify(current, vault.accounts, (account, login) =>
+        this.matches(account, login)
+      )
+      // Re-read after network identity lookup so a delayed read never restores an older vault.
+      vault = await this.store.read()
+    }
     this.logins.note(native.fingerprint, current)
-    // Re-read after native I/O so a delayed read never restores an older vault.
-    const vault = await this.store.read()
     if (selectedId !== undefined) {
       const selected = vault.accounts.find((account) => account.id === selectedId)
       if (!selected) {

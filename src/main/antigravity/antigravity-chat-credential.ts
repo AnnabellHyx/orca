@@ -21,7 +21,7 @@ export function envHasGeminiApiKey(env: Readonly<Record<string, string>>): boole
 }
 
 /** Whether agy started with `env` signs in with gcloud (ADC) rather than its Google login. */
-export function envSelectsAgyAdcAuth(env: Readonly<Record<string, string>>): boolean {
+export function envSelectsAgyAdcAuth(env: Readonly<Record<string, string | undefined>>): boolean {
   const value = envValue(env, 'AGY_ADC_AUTH')?.trim().toLowerCase()
   return Boolean(value) && value !== '0' && value !== 'false'
 }
