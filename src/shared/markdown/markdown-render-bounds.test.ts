@@ -56,6 +56,29 @@ describe('Markdown literal ranges', () => {
     expect(scanMarkdownLiteralRanges(`${incomplete})`)).toEqual([])
   })
 
+  it('exempts a complete destination while bounding markup in the label', () => {
+    const url = `https://example.com/${'_'.repeat(17_000)}`
+    const image = `![seed](data:image/png;base64,${'A'.repeat(17_000)})`
+    const plainLabel = `[${'x'.repeat(1100)}](${url})`
+    const runawayLabel = `[${'*x'.repeat(8000)}](${url})`
+    expect(scanMarkdownLiteralRanges(plainLabel)).toEqual([])
+    expect(scanMarkdownLiteralRanges(image)).toEqual([])
+    expect(scanMarkdownLiteralRanges(runawayLabel)).toEqual([[0, runawayLabel.length]])
+    expect(nativeChatFindText(runawayLabel)).toBe(runawayLabel)
+  })
+
+  it('bounds prose after fence markers that Markdown reads as text', () => {
+    const runaway = 'AV.VVx'.repeat(500)
+    const ordered = `intro\n2. \`\`\`\n   ${runaway}`
+    const raw = `<div>\n~~~\n\n${runaway}`
+    const nested = `1. Intro\n2. \`\`\`\n   ${runaway}\n   \`\`\``
+    expect(scanMarkdownLiteralRanges(ordered)).toEqual([[0, ordered.length]])
+    expect(scanMarkdownLiteralRanges(raw)).toEqual([[11, raw.length]])
+    expect(scanMarkdownLiteralRanges(nested)).toEqual([])
+    expect(nativeChatFindText(ordered)).toBe(ordered)
+    expect(nativeChatFindText(raw).split('\0')).toContain(runaway)
+  })
+
   it('restores the original source when a multiline HTML node spans the literal range', () => {
     const seed = 'AV.VVx'.repeat(500)
     const source = `<pre>\n\n${seed}\n\n</pre>`

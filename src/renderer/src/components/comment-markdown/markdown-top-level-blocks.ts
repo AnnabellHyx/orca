@@ -182,6 +182,9 @@ export function splitMarkdownTopLevelBlocks(
     ) {
       return prior
     }
+    if (block.literal && text.length !== literal?.source.length) {
+      block.literal.source = ownRetainedString(block.literal.source)
+    }
     if (parse && child) {
       block.closedFence = isClosedFence(child, text, start)
       // Slicing an indented opener changes its standalone parse, so preserve that parse.

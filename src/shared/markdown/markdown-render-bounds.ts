@@ -1,4 +1,5 @@
 import { createMarkdownFenceTracker, forEachMarkdownLine } from './markdown-fence-scanner'
+import { MARKDOWN_HTML_BLOCK_TAGS } from './markdown-code-span-scanner'
 
 export type MarkdownLiteralRange = readonly [start: number, end: number]
 
@@ -15,45 +16,83 @@ const MAX_DELIMITERS = 512
 const MAX_DOCUMENT_DELIMITERS = 16_384
 const LEADING_SPACING = /[ \t]*/y
 const QUOTE_PREFIX = / {0,3}>[ \t]?/y
-const LIST_PREFIX = / {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?! )/y
-const LINK_START = /^!?\[[^[\]]{0,999}\]\(/
-const AUTOLINK = /^(?:https?:\/\/|www\.)[^<>[\]`*]+$|^<[a-z][a-z\d+.-]{1,31}:[^<>]+>$/i
+const LIST_PREFIX = / {0,3}(?:(\d{1,9})([.)])|([-+*])) {1,4}(?! )/y
+const HEADING_OR_BREAK =
+  / {0,3}(?:#{1,6}(?:[ \t]|(?=[\r\n]|$))|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})(?=[\r\n]|$))/y
+const SETEXT_UNDERLINE = / {0,3}(?:=+|-+)[ \t]*(?=[\r\n]|$)/y
+const LINK_START = /^!?\[([^[\]\r\n]*)\]\(/
+const AUTOLINK = /^(?:https?:\/\/|www\.)[a-z\d][^\s<>[\]`*]*$|^<[a-z][a-z\d+.-]{1,31}:[^\s<>]+>$/i
+const MARKUP_IN_LABEL = /[*_~`[\]<>\\$&]/
+const HTML_BLOCK_TAG = new RegExp(`^</?(?:${MARKDOWN_HTML_BLOCK_TAGS})(?=[ \\t]|/?>|$)`, 'i')
+const COMPLETE_HTML_TAG =
+  /^<(?:\/[a-z][a-z\d-]*[ \t]*|[a-z][a-z\d-]*(?:[ \t]+[a-z_:][a-z\d_.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^ \t"'=<>`]+))?)*[ \t]*\/?)>$/i
 
-function isStandaloneLink(run: string): boolean {
+type HtmlBlockEnd = RegExp | 'blank'
+
+function htmlBlockEnd(line: string, paragraphOpen: boolean): HtmlBlockEnd | undefined {
+  if (/^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i.test(line)) {
+    return /<\/(?:pre|script|style|textarea)>/i
+  }
+  if (line.startsWith('<!--')) {
+    return /-->/
+  }
+  if (line.startsWith('<?')) {
+    return /\?>/
+  }
+  if (line.startsWith('<![CDATA[')) {
+    return /\]\]>/
+  }
+  if (/^<![a-z]/i.test(line)) {
+    return />/
+  }
+  if (HTML_BLOCK_TAG.test(line) || (!paragraphOpen && COMPLETE_HTML_TAG.test(line.trimEnd()))) {
+    return 'blank'
+  }
+  return undefined
+}
+
+function standaloneLinkLabel(run: string): string | null {
   if (AUTOLINK.test(run)) {
-    return true
+    return ''
   }
   const opening = LINK_START.exec(run)
   if (!opening || !run.endsWith(')')) {
-    return false
+    return null
   }
   const start = opening[0].length
   const end = run.length - 1
   if (run[start] === '<') {
-    return run[end - 1] === '>' && !/[<>]/.test(run.slice(start + 1, end - 1))
+    return run[end - 1] === '>' && !/[<>\r\n]/.test(run.slice(start + 1, end - 1))
+      ? opening[1]
+      : null
+  }
+  if (/\s/.test(run.slice(start, end))) {
+    return null
   }
   let depth = 0
   for (let index = start; index < end; index += 1) {
     switch (run[index]) {
       case '\\':
         if (++index === end) {
-          return false
+          return null
         }
         break
       case '(':
-        depth += 1
+        if (++depth > 32) {
+          return null
+        }
         break
       case ')':
         if (--depth < 0) {
-          return false
+          return null
         }
         break
       case '<':
       case '>':
-        return false
+        return null
     }
   }
-  return depth === 0
+  return depth === 0 ? opening[1] : null
 }
 
 /** A large inline container can make the parser repeatedly rescan the same input. */
@@ -62,6 +101,9 @@ export function scanMarkdownLiteralRanges(source: string): readonly MarkdownLite
   let fence = createMarkdownFenceTracker(true)
   let quoteDepth = 0
   let listIndent = 0
+  let listMarker: string | undefined
+  let paragraphOpen = false
+  let htmlEnd: HtmlBlockEnd | undefined
   let start = -1
   let end = 0
   let admittedDelimiters = 0
@@ -70,10 +112,12 @@ export function scanMarkdownLiteralRanges(source: string): readonly MarkdownLite
     if (start === -1) {
       return
     }
-    let literal = end - start > MAX_CONTAINER
+    const container = source.slice(start, end)
+    const label = container.length > MAX_RUN ? standaloneLinkLabel(container.trim()) : null
+    const text = label ?? container
+    let literal = text.length > MAX_CONTAINER
     let delimiters = 0
     if (!literal) {
-      const text = source.slice(start, end)
       const delimiter = /[*_~`[\]<]/g
       while (delimiter.test(text)) {
         delimiters += 1
@@ -85,9 +129,9 @@ export function scanMarkdownLiteralRanges(source: string): readonly MarkdownLite
           break
         }
       }
-      if (!literal) {
+      if (!literal && (label === null || MARKUP_IN_LABEL.test(label))) {
         for (const [run] of text.matchAll(/\S+/g)) {
-          if (run.length > MAX_RUN && !isStandaloneLink(run)) {
+          if (run.length > MAX_RUN && (label !== null || standaloneLinkLabel(run) === null)) {
             literal = true
             break
           }
@@ -115,30 +159,68 @@ export function scanMarkdownLiteralRanges(source: string): readonly MarkdownLite
     LEADING_SPACING.test(source)
     const indent = LEADING_SPACING.lastIndex - proseStart
     const blank = proseStart + indent >= lineEnd
-    if (depth !== quoteDepth || (!blank && indent < listIndent)) {
+    const changedQuote = depth !== quoteDepth
+    const leftList = !blank && indent < listIndent
+    const siblingMarker = leftList && !changedQuote ? listMarker : undefined
+    if (changedQuote || leftList) {
       if (fence.insideFence) {
         fence = createMarkdownFenceTracker(true)
       }
       listIndent = 0
+      listMarker = undefined
+      htmlEnd = undefined
+    }
+    if (changedQuote) {
+      paragraphOpen = false
     }
     quoteDepth = depth
     let fenceStart = proseStart + listIndent
     const insideFence = fence.insideFence
-    if (!insideFence && !blank) {
+    if (htmlEnd === 'blank' && blank) {
+      htmlEnd = undefined
+    }
+    if (!insideFence && !htmlEnd && !blank) {
       LIST_PREFIX.lastIndex = fenceStart
-      while (LIST_PREFIX.test(source)) {
+      for (let item = LIST_PREFIX.exec(source); item; item = LIST_PREFIX.exec(source)) {
+        const marker = item[2] ?? item[3]
+        if (item[1] && Number(item[1]) !== 1 && paragraphOpen && siblingMarker !== marker) {
+          break
+        }
         fenceStart = LIST_PREFIX.lastIndex
+        listMarker = marker
+        paragraphOpen = false
       }
       listIndent = fenceStart - proseStart
     }
+    LEADING_SPACING.lastIndex = fenceStart
+    LEADING_SPACING.test(source)
+    const htmlStart = LEADING_SPACING.lastIndex
     if (
-      (fenceStart < lineEnd && fence.consumeRange(source, fenceStart, lineEnd)) ||
+      !insideFence &&
+      !blank &&
+      !htmlEnd &&
+      htmlStart - fenceStart < 4 &&
+      source[htmlStart] === '<'
+    ) {
+      htmlEnd = htmlBlockEnd(source.slice(htmlStart, lineEnd), paragraphOpen)
+    }
+    const inHtml = htmlEnd !== undefined
+    if (htmlEnd instanceof RegExp && htmlEnd.test(source.slice(fenceStart, lineEnd))) {
+      htmlEnd = undefined
+    }
+    if (
+      (!inHtml && fenceStart < lineEnd && fence.consumeRange(source, fenceStart, lineEnd)) ||
       insideFence ||
       blank
     ) {
+      paragraphOpen = false
       finishContainer()
       return
     }
+    HEADING_OR_BREAK.lastIndex = fenceStart
+    SETEXT_UNDERLINE.lastIndex = fenceStart
+    paragraphOpen =
+      !inHtml && !HEADING_OR_BREAK.test(source) && !(paragraphOpen && SETEXT_UNDERLINE.test(source))
     if (start === -1) {
       start = contentStart
     }

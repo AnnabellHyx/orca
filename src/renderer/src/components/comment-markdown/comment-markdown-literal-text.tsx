@@ -6,7 +6,7 @@ import {
   nativeChatTextHasUnkernedRun
 } from '../native-chat/native-chat-unkerned-runs'
 
-export function withMarkdownLiteralText(Span: Components['span']) {
+export function withMarkdownLiteralText(Span: Components['span'] = 'span') {
   return function MarkdownLiteralText({
     node,
     children,
@@ -31,12 +31,10 @@ export function withMarkdownLiteralText(Span: Components['span']) {
         </span>
       )
     }
-    return typeof Span === 'function' ? (
-      <Span {...props} node={node}>
+    return (
+      <Span {...props} {...(typeof Span === 'string' ? {} : { node })}>
         {children}
       </Span>
-    ) : (
-      <span {...props}>{children}</span>
     )
   }
 }
