@@ -151,6 +151,7 @@ function HarnessSwitcherBody({
           entries={chatEntries}
           pane={currentPaneAgent}
           matchingAgents={matchingAgents}
+          fullWidthSearch
           onSelect={(next) => {
             onSelectPane(next)
             commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick)

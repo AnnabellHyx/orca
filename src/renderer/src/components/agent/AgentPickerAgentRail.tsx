@@ -120,6 +120,7 @@ export type AgentPickerAgentRailProps = {
   onSetDefault?: (agent: Agent) => void
   onSelect: (agent: Agent) => void
   matchingAgents?: readonly Agent[]
+  fullWidthSearch?: boolean
   /** ArrowUp from the first agent, or Shift+Tab: the rows over the rail. */
   onLeaveUp?: () => void
 }
@@ -153,13 +154,17 @@ export function returnToAgentRail(event: KeyboardEvent<HTMLElement>) {
 /** Agents in a left rail beside their pane (search and models); picking one only browses it. */
 export function AgentPickerAgentRail({
   paneRef,
+  fullWidthSearch,
   ...rail
-}: AgentPickerAgentRailProps & { paneRef: (node: HTMLElement | null) => void }) {
+}: AgentPickerAgentRailProps & {
+  paneRef: (node: HTMLElement | null) => void
+  fullWidthSearch?: boolean
+}) {
   return (
     // The picker body holds one height (agentPickerBodyHeight); this row takes what its footers leave.
-    <div className="flex min-h-28 flex-1">
+    <div className="relative flex min-h-28 flex-1">
       <div className="relative w-10 shrink-0">
-        <AgentPickerAgentList {...rail} />
+        <AgentPickerAgentList {...rail} fullWidthSearch={fullWidthSearch} />
       </div>
       <div className="relative min-w-0 flex-1 border-l border-border">
         <div
@@ -167,7 +172,11 @@ export function AgentPickerAgentRail({
           // The setup panel's surface marker, so portaled model rows keep its flat highlight.
           data-agent-launch-setup=""
           // The list fills the height below search; short lists, loading and errors sit at its top.
-          className="absolute inset-0 flex flex-col [&_[cmdk-list]]:h-auto [&_[cmdk-list]]:max-h-none [&_[cmdk-list]]:min-h-0! [&_[cmdk-list]]:flex-1 [&>[cmdk-root]]:overflow-y-auto [&>[cmdk-root]]:scrollbar-sleek"
+          className={cn(
+            'absolute inset-0 flex flex-col [&_[cmdk-list]]:h-auto [&_[cmdk-list]]:max-h-none [&_[cmdk-list]]:min-h-0! [&_[cmdk-list]]:flex-1 [&>[cmdk-root]]:overflow-y-auto [&>[cmdk-root]]:scrollbar-sleek',
+            fullWidthSearch &&
+              '[&_[cmdk-input]]:absolute [&_[cmdk-input]]:left-[-2.5rem] [&_[cmdk-input]]:top-[-2.25rem] [&_[cmdk-input]]:w-[calc(100%+2.5rem)] [&>[cmdk-root]]:pt-9'
+          )}
         />
       </div>
     </div>
@@ -182,6 +191,7 @@ function AgentPickerAgentList({
   onSetDefault,
   onSelect,
   matchingAgents,
+  fullWidthSearch,
   onLeaveUp
 }: AgentPickerAgentRailProps) {
   const t = useTranslate()
@@ -197,7 +207,10 @@ function AgentPickerAgentList({
       role="tablist"
       aria-orientation="vertical"
       aria-label={t('agentPicker.agents', 'Agents')}
-      className="absolute inset-0 flex flex-col overflow-y-auto py-1 scrollbar-sleek data-[scroll-fade=both]:[mask-image:linear-gradient(to_bottom,transparent,#000_20px,#000_calc(100%-20px),transparent)] data-[scroll-fade=bottom]:[mask-image:linear-gradient(to_bottom,#000_calc(100%-20px),transparent)] data-[scroll-fade=top]:[mask-image:linear-gradient(to_bottom,transparent,#000_20px)]"
+      className={cn(
+        'absolute inset-0 flex flex-col overflow-y-auto py-1 scrollbar-sleek data-[scroll-fade=both]:[mask-image:linear-gradient(to_bottom,transparent,#000_20px,#000_calc(100%-20px),transparent)] data-[scroll-fade=bottom]:[mask-image:linear-gradient(to_bottom,#000_calc(100%-20px),transparent)] data-[scroll-fade=top]:[mask-image:linear-gradient(to_bottom,transparent,#000_20px)]',
+        fullWidthSearch && 'top-9'
+      )}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           return
