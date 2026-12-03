@@ -107,11 +107,23 @@ export function automationWorkspaceSshPin(
     : { targetId, generation: sshTargetGenerationForConnection(state, targetId) }
 }
 
+const projectionCtxCache = new WeakMap<
+  PersistedState,
+  { deps: readonly unknown[]; ctx: AutomationProjectionContext }
+>()
+
 export function automationProjectionContext(
   state: PersistedState,
   storageAuthority: AutomationStorageAuthority,
   withUsage: boolean
 ): AutomationProjectionContext {
+  const deps = !withUsage
+    ? [storageAuthority, state.repos, state.sshTargets, state.folderWorkspaces, state.projectGroups]
+    : null
+  const cached = deps ? projectionCtxCache.get(state) : undefined
+  if (cached && deps && cached.deps.every((v, i) => v === deps[i])) {
+    return cached.ctx
+  }
   const reposById = new Map<string, Repo[]>()
   for (const repo of state.repos) {
     const rows = reposById.get(repo.id) ?? []
@@ -124,7 +136,7 @@ export function automationProjectionContext(
       target.generation === undefined ? [] : [[target.generation, target.id] as const]
     )
   )
-  return {
+  const ctx: AutomationProjectionContext = {
     storageAuthority,
     requiresHostReselection: (automation) =>
       resolveAutomationWorkspaceHost(folderWorkspaceHostState(state), automation.workspaceId)
@@ -143,6 +155,10 @@ export function automationProjectionContext(
       resolveAutomationWorkspaceHost(folderWorkspaceHostState(state), automation.workspaceId),
     ...(usage ? { usageSummary: (id: string) => usage.get(id) ?? null } : {})
   }
+  if (deps) {
+    projectionCtxCache.set(state, { deps, ctx })
+  }
+  return ctx
 }
 
 function projectionInputs(state: PersistedState): readonly unknown[] {
@@ -223,11 +239,7 @@ function findAutomationById(list: readonly Automation[] | undefined, id: string)
   if (!list?.length) {
     return undefined
   }
-  const cached = automationsByIdCache.get(list)
-  if (cached) {
-    return cached.get(id)
-  }
-  const byId = new Map(list.map((entry) => [entry.id, entry]))
+  const byId = automationsByIdCache.get(list) ?? new Map(list.map((e) => [e.id, e]))
   automationsByIdCache.set(list, byId)
   return byId.get(id)
 }

@@ -101,7 +101,12 @@ export function botChatSessions(deps: BotChatDependencies) {
       }
     }
     const sessionId = randomUUID()
-    await deps.createChat(bot, sessionId)
+    await deps.createChat(bot, sessionId).catch(async (error) => {
+      if (bot.chatSessionId && host.deps.store.getConversation(bot.chatSessionId)) {
+        await deps.showTab(bot, bot.chatSessionId).catch(() => undefined)
+      }
+      throw error
+    })
     // Saved before anything else can fail, so the bot never loses a Chat it made.
     await deps.bots.setChatSession(bot.id, sessionId)
     // Hand over Runs before async queue carry so a restart during carry cannot strand old Home Runs.
@@ -339,12 +344,8 @@ export async function startBotSession(
 }
 
 /** Stops a bot's conversation and removes its tab; its history stays. */
-export function closeBotSession(
-  runtime: OrcaRuntimeService,
-  sessionId: string
-): ReturnType<typeof closeStructuredAgentSessionChild> {
-  return closeStructuredAgentSessionChild(sessionId, { runtime })
-}
+export const closeBotSession = (runtime: OrcaRuntimeService, sessionId: string) =>
+  closeStructuredAgentSessionChild(sessionId, { runtime })
 
 /** The bot as a chat on `agent` runs it: another agent starts on its own defaults, since the bot's
  *  launch belongs to its agent. */

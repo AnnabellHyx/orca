@@ -181,7 +181,6 @@ export async function settleBotRequestFailure(
   // it once a later send in that chat is accepted (settleStructuredMailAttempt's 'rejected' case).
   if (failure.kind === 'refused-send' && submission && agentSubmissionNeverHandedOver(submission)) {
     await tellPendingNotStarted(runtime, failure, submission, reason)
-    await notifySideChatTurnFailure(runtime, bot, failure, { error, why, reason })
     return
   }
   // A refused send settles only itself: other agents' mail refused says nothing of earlier requests.

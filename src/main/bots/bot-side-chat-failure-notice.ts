@@ -36,15 +36,12 @@ export async function notifySideChatTurnFailure(
       runtime.lookAround,
       record
     )
-    if (!chatRoot) {
-      return false
-    }
-    // Usage-limit holds waiting for account room or an unknown reset still auto-continue even when
-    // readUsageLimitContinue returns undefined; check disposition so quota waits stay silent.
+    // Check usage-limit continuation disposition too so room/unknown-reset quota waits stay silent.
     if (
-      detail.error?.kind === 'usageLimitReached' &&
-      failure.kind === 'turn' &&
-      (await readChatWorkerUsageLimit(failure.sessionId, failure.id))?.continues
+      !chatRoot ||
+      (detail.error?.kind === 'usageLimitReached' &&
+        failure.kind === 'turn' &&
+        (await readChatWorkerUsageLimit(failure.sessionId, failure.id))?.continues)
     ) {
       return false
     }
@@ -54,18 +51,22 @@ export async function notifySideChatTurnFailure(
       includeItems: true,
       includeCreatedDispatches: true
     })
-    if (!work.hasActiveRuns && work.items.length === 0) {
-      return false
-    }
-    const home = await sideChatWork.resolveBotHomeNoticeTarget(runtime, bot)
+    const home =
+      work.hasActiveRuns || work.items.length > 0
+        ? await sideChatWork.resolveBotHomeNoticeTarget(runtime, bot)
+        : null
     if (!home || sideChatWork.resolveChatRoot(home) === chatRoot) {
       return false
     }
-    const to = formatOrcaSessionAddress(home)
     const noticeId = `msg_sidefail_${sideChatWork.shortNoticeHash([bot.id, chatRoot, failure.kind, failure.id])}`
     if (
       db.getMessageById(noticeId) ||
-      sideChatWork.hasUnreadSideChatNotice(db, to, 'sideChatFailure', chatRoot)
+      sideChatWork.hasUnreadSideChatNotice(
+        db,
+        formatOrcaSessionAddress(home),
+        'sideChatFailure',
+        chatRoot
+      )
     ) {
       return false
     }

@@ -14,11 +14,7 @@ import { handOverCoordinatorChatRuns } from '../runtime/orchestration/db/runs/ru
 import { botOfSession } from './bot-session-tabs'
 import * as work from './bot-side-chat-work'
 
-const EMPTY: { handedOver: boolean; targetSessionId: OrcaSessionId | null; notified: boolean } = {
-  handedOver: false,
-  targetSessionId: null,
-  notified: false
-}
+const EMPTY = { handedOver: false, targetSessionId: null, notified: false } as const
 const suppressedBotHandovers = new Map<string, number>()
 
 /** Suppresses side-chat handover for a bot being deleted so teardown never wakes Home Chat. */
@@ -27,10 +23,8 @@ export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>)
   try {
     return await fn()
   } finally {
-    const next = (suppressedBotHandovers.get(botId) ?? 1) - 1
-    void (next <= 0
-      ? suppressedBotHandovers.delete(botId)
-      : suppressedBotHandovers.set(botId, next))
+    const n = (suppressedBotHandovers.get(botId) ?? 1) - 1
+    void (n <= 0 ? suppressedBotHandovers.delete(botId) : suppressedBotHandovers.set(botId, n))
   }
 }
 
@@ -52,16 +46,15 @@ export function prepareClosingBotSideChatHandover(
   if (!bot || !chatRoot || suppressedBotHandovers.has(bot.id)) {
     return null
   }
-  const chatTitle = record?.conversationName ?? null
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: full runtime is passed by production callers; handover guards optional collaborators.
   const fullRuntime = runtime as OrcaRuntimeService
-  return () =>
-    handOverBotChatToHome(fullRuntime, bot, {
-      sessionIds: [sessionId],
-      chatId: chatRoot,
-      chatTitle,
-      reason: 'closed'
-    })
+  const opts = {
+    sessionIds: [sessionId],
+    chatId: chatRoot,
+    chatTitle: record?.conversationName ?? null,
+    reason: 'closed' as const
+  }
+  return () => handOverBotChatToHome(fullRuntime, bot, opts)
 }
 
 const findChatBoundAutomations = (
@@ -92,9 +85,9 @@ async function retargetChatBoundAutomations(
     return [{ id: a.id, updates: { bot } }]
   })
   if (entries.length > 0 && typeof runtime.updateAutomations === 'function') {
-    await runtime.updateAutomations(entries).catch((e: unknown) => {
-      console.warn('[bots] could not retarget side-chat automations to Home Chat', e)
-    })
+    await runtime
+      .updateAutomations(entries)
+      .catch((e: unknown) => console.warn('[bots] could not retarget side-chat automations', e))
   }
 }
 
@@ -114,22 +107,19 @@ export async function handOverBotChatToHome(
   }
   try {
     const fromIds = work.collectCandidateOrcaIds(input.sessionIds, input.chatId)
-    const rawChatId = input.chatId ?? fromIds[0]
-    const chatId = rawChatId ? work.resolveChatRoot(rawChatId) : undefined
+    const chatId =
+      (input.chatId ?? fromIds[0]) ? work.resolveChatRoot((input.chatId ?? fromIds[0])!) : ''
     if (!chatId) {
       return EMPTY
     }
     const db = runtime.getOrchestrationDb()
     const matchIds = new Set<string>([...fromIds, chatId])
     const explicitTarget =
-      input.targetSessionId !== undefined && isOrcaSessionId(input.targetSessionId)
+      input.targetSessionId && isOrcaSessionId(input.targetSessionId)
         ? canonicalOrcaSessionId(input.targetSessionId)
         : null
     const moveRunsTo = (to: OrcaSessionId) =>
-      fromIds.reduce(
-        (moved, from) => (from !== to && handOverCoordinatorChatRuns(db, from, to)) || moved,
-        false
-      )
+      fromIds.filter((from) => from !== to && handOverCoordinatorChatRuns(db, from, to)).length > 0
     // Read and transfer explicit-target replacement Runs synchronously before any await.
     const replacedSync = Boolean(explicitTarget && input.reason === 'replaced')
     const syncRuns = replacedSync ? work.readSideChatRuns(db, fromIds) : null
@@ -164,9 +154,7 @@ export async function handOverBotChatToHome(
     // Re-read automations synchronously after awaits so concurrent edits are preserved, and commit
     // Run transfer + custody notice synchronously before awaiting the single automation batch flush.
     const matchedAutomations = findChatBoundAutomations(runtime, bot.id, matchIds)
-    const activeAutomations = matchedAutomations
-      .filter((a) => a.enabled)
-      .map(({ id, name }) => ({ id, name }))
+    const activeAutomations = matchedAutomations.filter((a) => a.enabled)
     const handedOver = replacedSync ? handedOverSync : moveRunsTo(target)
     const to = formatOrcaSessionAddress(target)
     let notified = false
