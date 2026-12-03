@@ -238,9 +238,8 @@ export function AgentLaunchSetupPanel({
     >
       {frame(
         <Command
-          surface="inline"
+          surface={searchSlot ? 'menu' : 'inline'}
           density="model"
-          className={searchSlot ? 'rounded-none' : undefined}
           shouldFilter={!search}
           ref={modelList}
           {...highlight.command}

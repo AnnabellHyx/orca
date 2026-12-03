@@ -125,14 +125,17 @@ function HarnessSwitcherBody({
   const search: AgentLaunchSetupSearch = {
     entries: chatEntries,
     modelsOnly: true,
-    current: {
-      agent: harnessSwitch.selectedAgent as TuiAgent,
-      model:
-        harnessSwitch.pendingSwitch?.model ??
-        (harnessSwitch.selectedAgent === harnessSwitch.activeAgent && model.kind.type === 'select'
-          ? String(model.fallbackModel ?? model.kind.currentValue ?? '')
-          : undefined)
-    },
+    current: isTuiAgent(harnessSwitch.selectedAgent)
+      ? {
+          agent: harnessSwitch.selectedAgent,
+          model:
+            harnessSwitch.pendingSwitch?.model ??
+            (harnessSwitch.selectedAgent === harnessSwitch.activeAgent &&
+            model.kind.type === 'select'
+              ? String(model.fallbackModel ?? model.kind.currentValue ?? '')
+              : undefined)
+        }
+      : undefined,
     onPick: (result, close) => {
       onNotePick()
       void harnessSwitch.switchTo(
