@@ -6,7 +6,7 @@ import {
 } from '@/lib/agent-session/open/bot-link-item-target'
 // One navigation at a time — a rail pick or a diff reveal — pinned until it lands; rail picks and a subagent view's history page through one cancellable history loop.
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useLayoutEffect } from 'react'
 import { latestAgentSessionContextClearSequence } from '../../../../../../shared/agent-session/conversation-context/agent-session-context-clear'
 import type { AgentJournalRenderItem } from '../../../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { StructuredAgentSubagentRoster } from '../../../../../../shared/agent-session/view/structured-agent-session-subagent-roster'
@@ -56,7 +56,6 @@ export function useNativeChatNavigation({
   roster,
   journalItems,
   subagentId,
-  sessionKey,
   transcriptKey,
   session,
   isVisible,
@@ -80,7 +79,6 @@ export function useNativeChatNavigation({
   journalItems: readonly AgentJournalRenderItem[] | undefined
   /** A subagent's view, which pages older history until the agent's spawn is loaded. */
   subagentId: string | null
-  sessionKey: string
   /** This transcript within its chat tab: session, subagent and conversation. */
   transcriptKey: string
   session: Pick<NativeChatLiveSession, 'sessionId' | 'readPhase' | 'returnToLive'>
@@ -160,7 +158,7 @@ export function useNativeChatNavigation({
       }
       return step === 'cleared' ? 'stop' : step
     },
-    sessionKey,
+    sessionKey: request.ownerKey,
     isVisible,
     loadEarlier
   })
@@ -223,13 +221,23 @@ export function useNativeChatNavigation({
       startHistoryJump({ kind: 'subagent', agentId: subagentId })
     }
   }, [isVisible, restoring, startHistoryJump, subagentId])
-  const linkTarget = useBotLinkItemTarget((state) => state.target)
+  const linkTarget = useBotLinkItemTarget((state) =>
+    isVisible && readPhase === 'ready' && state.target?.sessionId === sessionId
+      ? state.target
+      : null
+  )
+  // Drop a prior fold before the landing effect sees rows that drew with this link.
+  useLayoutEffect(() => {
+    if (linkTarget) {
+      cancelRailJump()
+    }
+  }, [cancelRailJump, linkTarget])
   useEffect(() => {
-    if (isVisible && readPhase === 'ready' && linkTarget && linkTarget.sessionId === sessionId) {
+    if (linkTarget) {
+      beginNavigation()
       const itemId = linkTarget.itemId
       if (itemId === undefined) {
         consumeBotLinkItem(linkTarget)
-        beginNavigation()
         scrollToBottom()
         return
       }
@@ -245,16 +253,7 @@ export function useNativeChatNavigation({
         }
       })
     }
-  }, [
-    isVisible,
-    readPhase,
-    linkTarget,
-    sessionId,
-    startHistoryJump,
-    beginNavigation,
-    releaseHistory,
-    scrollToBottom
-  ])
+  }, [linkTarget, startHistoryJump, beginNavigation, releaseHistory, scrollToBottom])
   // A Find hit's loaded row; older history pages from the live tail, never from an older window.
   const revealItem = useCallback(
     (id: string) => {
