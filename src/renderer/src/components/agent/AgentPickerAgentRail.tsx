@@ -165,9 +165,7 @@ export function AgentPickerAgentRail({
   return (
     // The picker body holds one height (agentPickerBodyHeight); this row takes what its footers leave.
     <div className="flex min-h-28 flex-1 flex-col">
-      {searchRef ? (
-        <div ref={searchRef} className="h-[38px] shrink-0 border-b border-border" />
-      ) : null}
+      {searchRef ? <div ref={searchRef} className="h-[38px] shrink-0" /> : null}
       <div className="flex min-h-0 flex-1">
         <div className="relative w-10 shrink-0">
           <AgentPickerAgentList {...rail} />

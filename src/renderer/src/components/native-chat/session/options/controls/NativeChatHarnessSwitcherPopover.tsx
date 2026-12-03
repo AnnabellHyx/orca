@@ -6,9 +6,7 @@ import { useAgentDetectionTargetForWorktree } from '@/lib/agent-session/launch/i
 import { useAgentMenuObservation } from '../../../../agent/launch-menu/use-new-tab-agent-menu-rows'
 import { useAgentLaunchPickerInventory } from '../../../../agent/use-agent-launch-picker-inventory'
 import {
-  AGENT_PICKER_FOOTER_ROW_HEIGHT,
   AgentPickerAgentRail,
-  agentPickerBodyHeight,
   returnToAgentRail,
   useAgentPickerRailPane
 } from '../../../../agent/AgentPickerAgentRail'
@@ -135,8 +133,7 @@ function HarnessSwitcherBody({
   }
   const railPane = useAgentPickerRailPane()
   const hasRail = chatEntries.length > 0
-  const footer = 2 * AGENT_PICKER_FOOTER_ROW_HEIGHT
-  const bodyHeight = hasRail ? agentPickerBodyHeight(chatEntries.length, false, footer) : undefined
+  const bodyHeight = hasRail ? 292 : undefined
   const frame = (pane: ReactNode): ReactNode => (hasRail ? railPane.frame(pane) : pane)
 
   return (

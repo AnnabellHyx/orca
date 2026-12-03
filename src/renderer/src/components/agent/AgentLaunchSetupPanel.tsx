@@ -69,7 +69,6 @@ export type AgentLaunchSetupPanelProps = {
 
 const unframed = (pane: ReactNode) => pane
 
-/** The agent picker's card body: search, the agent's models, then its effort and speed on one row. */
 export function AgentLaunchSetupPanel({
   entry,
   draft,
@@ -92,7 +91,6 @@ export function AgentLaunchSetupPanel({
 }: AgentLaunchSetupPanelProps) {
   const t = useTranslate()
   const footer = useRef<AgentLaunchSetupFooterHandle>(null)
-  // Why: cmdk runs a row's onSelect for both Enter and a click; only Enter also closes.
   const enterPick = useRef(false)
   const takeEnterPick = () => {
     const close = enterPick.current
@@ -124,7 +122,6 @@ export function AgentLaunchSetupPanel({
   const installed = entry.surfaces.length > 0
   const searching = Boolean(search && modelQuery.trim())
   const results = searching && search ? searchAgentPickerModels(search.entries, modelQuery) : []
-  // A query naming an agent lists that agent first; picking it keeps the form's own setup.
   const agentResults =
     searching && search
       ? filterAgentPickerEntries(search.entries, modelQuery).filter(
@@ -184,9 +181,7 @@ export function AgentLaunchSetupPanel({
     )
   }
   const focusSearch = () =>
-    modelList.current
-      ?.querySelector<HTMLInputElement>('[cmdk-input]')
-      ?.focus({ preventScroll: true })
+    modelList.current?.querySelector('[cmdk-input]')?.focus({ preventScroll: true })
   const isLevel = (row: (typeof state.optionRows)[number]) =>
     row.category === 'thought_level' && row.kind.type === 'select'
   const optionRows = installed
@@ -245,6 +240,7 @@ export function AgentLaunchSetupPanel({
         <Command
           surface="inline"
           density="model"
+          className={searchSlot ? 'rounded-none' : undefined}
           shouldFilter={!search}
           ref={modelList}
           {...highlight.command}
