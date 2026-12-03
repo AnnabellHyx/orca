@@ -119,6 +119,7 @@ export type AgentPickerAgentRailProps = {
   defaultAgent?: Agent | 'blank' | null
   onSetDefault?: (agent: Agent) => void
   onSelect: (agent: Agent) => void
+  matchingAgents?: readonly Agent[]
   /** ArrowUp from the first agent, or Shift+Tab: the rows over the rail. */
   onLeaveUp?: () => void
 }
@@ -180,6 +181,7 @@ function AgentPickerAgentList({
   defaultAgent,
   onSetDefault,
   onSelect,
+  matchingAgents,
   onLeaveUp
 }: AgentPickerAgentRailProps) {
   const t = useTranslate()
@@ -249,6 +251,7 @@ function AgentPickerAgentList({
       ) : null}
       {entries.map((entry) => {
         const missing = entry.surfaces.length === 0
+        const matched = matchingAgents?.includes(entry.agent) ?? false
         return (
           <AgentDefaultContextMenu
             key={entry.agent}
@@ -259,6 +262,8 @@ function AgentPickerAgentList({
               label={entry.label}
               selected={entry.agent === pane}
               missing={missing}
+              dimmed={Boolean(matchingAgents?.length) && !matched}
+              matched={matched}
               onClick={() => onSelect(entry.agent)}
             >
               <AgentVariantIcon agent={entry.agent} size={18} />
@@ -274,6 +279,8 @@ function AgentPickerRailTab({
   label,
   selected,
   missing,
+  dimmed,
+  matched,
   onClick,
   children,
   ...trigger
@@ -281,6 +288,8 @@ function AgentPickerRailTab({
   label: string
   selected: boolean
   missing?: boolean
+  dimmed?: boolean
+  matched?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -295,6 +304,8 @@ function AgentPickerRailTab({
           tabIndex={selected ? 0 : -1}
           aria-selected={selected}
           aria-label={label}
+          data-dim={dimmed || undefined}
+          data-match={matched || undefined}
           // Why: a click keeps focus, and typing, in the search field.
           onMouseDown={(event) => event.preventDefault()}
           onClick={onClick}
@@ -304,9 +315,13 @@ function AgentPickerRailTab({
             selected
               ? 'bg-foreground/8 text-foreground'
               : 'text-muted-foreground hover:bg-foreground/4 hover:text-foreground',
-            missing && (selected ? 'opacity-60' : 'opacity-40 hover:opacity-70')
+            missing && (selected ? 'opacity-60' : 'opacity-40 hover:opacity-70'),
+            dimmed && 'opacity-25 hover:opacity-[.78]'
           )}
         >
+          {matched ? (
+            <span className="absolute right-0.5 top-0.5 size-1 rounded-full bg-foreground/55" />
+          ) : null}
           {children}
         </button>
       </TooltipTrigger>

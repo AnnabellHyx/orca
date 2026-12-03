@@ -18,6 +18,10 @@ import { agentMenuRowSupportsChat } from '../../../../../../../shared/agent-laun
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
+import {
+  filterAgentPickerEntries,
+  searchAgentPickerModels
+} from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type {
   SessionOptionDescriptor,
   SessionOptionsCliUpdate,
@@ -74,6 +78,7 @@ function HarnessSwitcherBody({
 }): React.JSX.Element {
   const t = useTranslate()
   const draftScope = useAgentPickerDraftScope()
+  const [searchQuery, setSearchQuery] = useState('')
   const chatEntries = useMemo(
     () =>
       buildHarnessSwitcherChatEntries(
@@ -102,6 +107,17 @@ function HarnessSwitcherBody({
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
   // The live agent lists from its catalog like every other agent; picks go to the live session.
   const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
+  const matchingAgents = useMemo(() => {
+    if (!searchQuery.trim()) {
+      return undefined
+    }
+    return [
+      ...new Set([
+        ...filterAgentPickerEntries(chatEntries, searchQuery).map((entry) => entry.agent),
+        ...searchAgentPickerModels(chatEntries, searchQuery).map((result) => result.entry.agent)
+      ])
+    ]
+  }, [chatEntries, searchQuery])
   const search: AgentLaunchSetupSearch = {
     entries: chatEntries,
     current: {
@@ -147,6 +163,7 @@ function HarnessSwitcherBody({
         <AgentPickerAgentRail
           entries={chatEntries}
           pane={currentPaneAgent}
+          matchingAgents={matchingAgents}
           onSelect={(next) => {
             onSelectPane(next)
             commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick)
@@ -229,6 +246,7 @@ function HarnessSwitcherBody({
           live={showingLiveActive ? liveModelPane : undefined}
           frame={frame}
           search={search}
+          onSearchQueryChange={setSearchQuery}
           onCommit={(agent, nextOptions, modelLabel) => {
             onNotePick()
             void harnessSwitch.switchTo(agent, nextOptions, modelLabel)

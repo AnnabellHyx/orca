@@ -64,6 +64,7 @@ export type AgentLaunchSetupPanelProps = {
   search?: AgentLaunchSetupSearch
   /** A surface can name its cross-agent search without changing normal model pickers. */
   searchPlaceholder?: string
+  onSearchQueryChange?: (query: string) => void
   /** Select mode's bottom section, under the effort row. */
   children?: ReactNode
   /** Frames search and models, e.g. beside the agent rail; the rows under them stay full width. */
@@ -88,6 +89,7 @@ export function AgentLaunchSetupPanel({
   initialQuery = '',
   search,
   searchPlaceholder,
+  onSearchQueryChange,
   children,
   frame = unframed
 }: AgentLaunchSetupPanelProps) {
@@ -277,7 +279,10 @@ export function AgentLaunchSetupPanel({
             disabled={!search && state.modelDisabled}
             aria-busy={catalogPending}
             value={modelQuery}
-            onValueChange={setModelQuery}
+            onValueChange={(query) => {
+              setModelQuery(query)
+              onSearchQueryChange?.(query)
+            }}
             aria-label={t('agentPicker.searchModels', 'Search models')}
             placeholder={
               searchPlaceholder ??

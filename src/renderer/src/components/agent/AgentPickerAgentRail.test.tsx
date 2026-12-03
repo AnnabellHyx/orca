@@ -139,3 +139,10 @@ it('hovering an agent shows its name but leaves the selection alone', async () =
   expect(tab('Codex').getAttribute('aria-selected')).toBe('true')
   expect(tab('Grok').getAttribute('aria-selected')).toBe('false')
 })
+
+it('dims non-matching agents and marks every matching agent in a global search', () => {
+  renderRail({ matchingAgents: ['claude', 'grok'] })
+  expect(tab('Claude').dataset.match).toBe('true')
+  expect(tab('Grok').dataset.match).toBe('true')
+  expect(tab('Codex').dataset.dim).toBe('true')
+})
