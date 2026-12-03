@@ -31,8 +31,6 @@ type ChecksPanelContextStateInput = Pick<
   | 'activeWorktree'
   | 'activeWorktreeId'
   | 'branch'
-  | 'checksLoading'
-  | 'commentsLoading'
   | 'claimedCommentResolutionRef'
   | 'commentResolutionLaunchAcceptedRef'
   | 'conflictSummaryRefreshKeyRef'
@@ -77,8 +75,6 @@ export function useChecksPanelContextState(model: ChecksPanelContextStateInput) 
     activeWorktree,
     activeWorktreeId,
     branch,
-    checksLoading,
-    commentsLoading,
     claimedCommentResolutionRef,
     commentResolutionLaunchAcceptedRef,
     conflictSummaryRefreshKeyRef,
@@ -268,6 +264,11 @@ export function useChecksPanelContextState(model: ChecksPanelContextStateInput) 
   if (gitLabDetailReadOwnerKey !== prevGitLabDetailReadOwnerKey) {
     setPrevGitLabDetailReadOwnerKey(gitLabDetailReadOwnerKey)
   }
+  // Owner key of the GitLab detail read that holds both loading flags; set and cleared by that read
+  // (or by its owner's replacement), so GitHub or other loading is never mistaken for it.
+  const [gitLabDetailLoadingOwnerKey, setGitLabDetailLoadingOwnerKey] = useState<string | null>(
+    null
+  )
   if (
     panelContextChanged &&
     // Each section's own read owner resets its results when its read inputs change (checks timer,
@@ -280,13 +281,13 @@ export function useChecksPanelContextState(model: ChecksPanelContextStateInput) 
         ownerKey: gitLabDetailReadOwnerKey,
         gitLabSelected: activeGitLabReview !== null,
         noReviewSelected: activeReview === null,
-        checksLoading,
-        commentsLoading
+        loadingOwnerKey: gitLabDetailLoadingOwnerKey
       })
     )
   ) {
     setChecksLoading(false)
     setCommentsLoading(false)
+    setGitLabDetailLoadingOwnerKey(null)
     pollIntervalRef.current = 30_000
     prevChecksRef.current = ''
   }
@@ -402,6 +403,7 @@ export function useChecksPanelContextState(model: ChecksPanelContextStateInput) 
     activeGitLabReview,
     gitLabDetailReadOwnerKey,
     gitLabDetailReadOwnerRef,
+    setGitLabDetailLoadingOwnerKey,
     isGitLabReviewContext,
     activeConflictReview,
     prRefreshState,
