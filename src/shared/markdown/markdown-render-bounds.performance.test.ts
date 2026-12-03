@@ -19,7 +19,16 @@ const fill = (seed: string, length: number): string =>
 
 function split(source: string): void {
   const ranges = scanMarkdownLiteralRanges(source)
-  splitMarkdownTopLevelBlocks(maskMarkdownLiteralRanges(source, ranges), null, true)
+  const masked = maskMarkdownLiteralRanges(source, ranges)
+  splitMarkdownTopLevelBlocks(
+    masked,
+    null,
+    true,
+    undefined,
+    undefined,
+    undefined,
+    ranges.length ? { source, ranges } : undefined
+  )
 }
 
 function fastestMilliseconds(run: () => void): number {

@@ -7,9 +7,10 @@ import { remarkChatMath } from '../../../../shared/markdown/chat-markdown-math'
 import { chatMathCodeFences } from '../../../../shared/markdown/chat-markdown-math-nodes'
 import { unified } from 'unified'
 import { ownRetainedString } from '../../../../shared/text/own-retained-string'
-import type {
-  MarkdownLiteralRange,
-  MarkdownLiteralSource
+import {
+  isolatedMarkdownLiteralSuffix,
+  type MarkdownLiteralRange,
+  type MarkdownLiteralSource
 } from '../../../../shared/markdown/markdown-render-bounds'
 
 export type MarkdownBlock = {
@@ -84,6 +85,42 @@ function wholeDocument(
   }
 }
 
+function parseWithLiteralParagraphs(
+  source: string,
+  parse: (input: string) => Root,
+  ranges: readonly MarkdownLiteralRange[],
+  base: number
+): Root {
+  const first = isolatedMarkdownLiteralSuffix(source, ranges, base)
+  if (first === -1) {
+    return parse(source)
+  }
+  const cut = ranges[first][0] - base
+  const prefix = source.slice(0, cut)
+
+  const paragraphs: Root['children'] = []
+  let offset = cut
+  let line = (prefix.match(/\r\n|[\r\n]/g)?.length ?? 0) + 1
+  for (let index = first; index < ranges.length; index += 1) {
+    const start = ranges[index][0] - base
+    const end = ranges[index][1] - base
+    const separator = source.slice(offset, start)
+    line += separator.match(/\r\n|[\r\n]/g)?.length ?? 0
+    paragraphs.push({
+      type: 'paragraph',
+      children: [],
+      position: {
+        start: { line, column: 1, offset: start },
+        end: { line, column: end - start + 1, offset: end }
+      }
+    })
+    offset = end
+  }
+  const tree = parse(prefix)
+  tree.children = tree.children.concat(paragraphs)
+  return tree
+}
+
 export function splitMarkdownTopLevelBlocks(
   source: string,
   previous: MarkdownBlockSplit | null,
@@ -126,7 +163,13 @@ export function splitMarkdownTopLevelBlocks(
   const baseLine = reparsed?.line ?? 1
   // Kept blocks and their trees slice this tail, so a copy pins only it, not this whole version.
   const tail = base > 0 ? ownRetainedString(source.slice(base)) : source
-  const tree = parse ? parse(tail) : (math ? mathBlockParser : blockParser).parse(tail)
+  const parseTail =
+    parse ?? ((input: string) => (math ? mathBlockParser : blockParser).parse(input))
+  const ranges = literal?.ranges ?? []
+  const tree =
+    literal && (!parseTree || parse)
+      ? parseWithLiteralParagraphs(tail, parseTail, ranges, base)
+      : parseTail(tail)
   if (math) {
     chatMathCodeFences(tree, tail)
   }
@@ -140,7 +183,6 @@ export function splitMarkdownTopLevelBlocks(
   )
   const starts = points.map((point) => point?.offset ?? 0)
   starts[0] = 0
-  const ranges = literal?.ranges ?? []
   let rangeIndex = 0
   const blocks = starts.map((start, index): MarkdownBlock => {
     const child = tree.children[index]

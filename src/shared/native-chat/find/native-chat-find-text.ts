@@ -13,6 +13,7 @@ import {
 import { NATIVE_CHAT_FIND_SEGMENT_BREAK } from './native-chat-find-match-count'
 import { boundUnclosedHtmlComments } from '../../markdown/markdown-html-comment-guard'
 import {
+  isolatedMarkdownLiteralSuffix,
   maskMarkdownLiteralRanges,
   scanMarkdownLiteralRanges
 } from '../../markdown/markdown-render-bounds'
@@ -78,11 +79,19 @@ export function nativeChatFindText(markdown: string): string {
   const source = ranges.length
     ? maskMarkdownLiteralRanges(markdown, ranges)
     : boundUnclosedHtmlComments(markdown)
-  const tree = processor.parse(source)
-  if (ranges.length) {
+  const suffix = isolatedMarkdownLiteralSuffix(source, ranges)
+  const parsed = suffix === -1 ? source : source.slice(0, ranges[suffix][0])
+  const tree = processor.parse(parsed)
+  if (ranges.length && suffix === -1) {
     restoreMarkdownLiteralText(tree, { source: markdown, ranges })
   }
   const segments: string[] = []
-  collect(processor.runSync(tree, source), segments, false)
+  collect(processor.runSync(tree, parsed), segments, false)
+  if (suffix !== -1) {
+    for (let index = suffix; index < ranges.length; index += 1) {
+      const [start, end] = ranges[index]
+      segments.push(markdown.slice(start, end))
+    }
+  }
   return segments.join(NATIVE_CHAT_FIND_SEGMENT_BREAK)
 }

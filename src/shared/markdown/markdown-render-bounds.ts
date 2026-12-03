@@ -1,4 +1,8 @@
-import { createMarkdownFenceTracker, forEachMarkdownLine } from './markdown-fence-scanner'
+import {
+  createMarkdownFenceTracker,
+  findMarkdownLineEnd,
+  forEachMarkdownLine
+} from './markdown-fence-scanner'
 import { MARKDOWN_HTML_BLOCK_TAGS } from './markdown-code-span-scanner'
 
 export type MarkdownLiteralRange = readonly [start: number, end: number]
@@ -249,4 +253,46 @@ export function maskMarkdownLiteralRanges(
   }
   chunks.push(source.slice(cursor))
   return chunks.join('')
+}
+
+function followsBlankLine(source: string, offset: number): boolean {
+  if (source[offset - 1] !== '\r' && source[offset - 1] !== '\n') {
+    return false
+  }
+  let index = offset - (source.slice(offset - 2, offset) === '\r\n' ? 3 : 2)
+  while (source[index] === ' ' || source[index] === '\t') {
+    index -= 1
+  }
+  return source[index] === '\r' || source[index] === '\n'
+}
+
+/** A suffix of single-line literals separated by blank lines needs no inline parse. */
+export function isolatedMarkdownLiteralSuffix(
+  masked: string,
+  ranges: readonly MarkdownLiteralRange[],
+  base = 0
+): number {
+  const first = ranges.findIndex(([start]) => start >= base)
+  if (first === -1 || ranges.length - first < 8) {
+    return -1
+  }
+  const cut = ranges[first][0] - base
+  // HTML, fences, references and math can reach past a blank line.
+  if (cut > 0 && (!followsBlankLine(masked, cut) || /[<>[\]`~$\\]/.test(masked.slice(0, cut)))) {
+    return -1
+  }
+  let offset = cut
+  for (let index = first; index < ranges.length; index += 1) {
+    const start = ranges[index][0] - base
+    const end = ranges[index][1] - base
+    if (
+      (start > offset &&
+        (!followsBlankLine(masked, start) || /[^ \t\r\n]/.test(masked.slice(offset, start)))) ||
+      findMarkdownLineEnd(masked, start) !== end
+    ) {
+      return -1
+    }
+    offset = end
+  }
+  return /[^ \t\r\n]/.test(masked.slice(offset)) ? -1 : first
 }

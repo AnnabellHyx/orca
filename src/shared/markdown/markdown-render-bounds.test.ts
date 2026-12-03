@@ -4,6 +4,7 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import providerText from '../../../config/scripts/performance/native-chat/native-chat-4a-provider-text.cjs'
 import CommentMarkdown from '../../renderer/src/components/comment-markdown/CommentMarkdown'
+import { splitMarkdownTopLevelBlocks } from '../../renderer/src/components/comment-markdown/markdown-top-level-blocks'
 import { nativeChatFindText } from '../native-chat/find/native-chat-find-text'
 import { maskMarkdownLiteralRanges, scanMarkdownLiteralRanges } from './markdown-render-bounds'
 
@@ -90,5 +91,28 @@ describe('Markdown literal ranges', () => {
       view.unmount()
     }
     expect(nativeChatFindText(source)).toBe(source)
+  })
+
+  it('keeps isolated literal paragraphs at their authored positions during splitting and Find', () => {
+    const prefix = 'Summary\r\n\r\n'
+    const paragraphs = Array.from({ length: 10 }, (_, index) => `${'*x'.repeat(600)}${index}`)
+    const source = prefix + paragraphs.join('\r\n\r\n')
+    const ranges = scanMarkdownLiteralRanges(source)
+    const split = splitMarkdownTopLevelBlocks(
+      maskMarkdownLiteralRanges(source, ranges),
+      null,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      { source, ranges }
+    )
+    expect(split.blocks.slice(1).map(({ start, line, end }) => [start, line, end])).toEqual(
+      paragraphs.map((paragraph, index) => {
+        const start = prefix.length + index * 1205
+        return [start, 3 + index * 2, start + paragraph.length]
+      })
+    )
+    expect(nativeChatFindText(source).split('\0')).toEqual(['Summary', ...paragraphs])
   })
 })
