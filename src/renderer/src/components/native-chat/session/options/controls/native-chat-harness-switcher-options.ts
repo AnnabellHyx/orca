@@ -7,6 +7,10 @@ import type {
 } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { AgentSessionPendingProviderSwitchSummary } from '../../../../../../../shared/agent-session/agent-session-wire'
 import { agentPickerEffectiveChoices } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-effective-choices'
+import {
+  filterAgentPickerEntries,
+  searchAgentPickerModels
+} from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import type {
   SessionOptionDescriptor,
@@ -28,6 +32,21 @@ export function switchOptionsFromChoices(
     }
   }
   return Object.keys(result).length > 0 ? result : undefined
+}
+
+export function matchingHarnessSearchAgents(
+  entries: readonly AgentPickerEntry[],
+  query: string
+): string[] | undefined {
+  if (!query.trim()) {
+    return undefined
+  }
+  return [
+    ...new Set([
+      ...filterAgentPickerEntries(entries, query).map((entry) => entry.agent),
+      ...searchAgentPickerModels(entries, query).map((result) => result.entry.agent)
+    ])
+  ]
 }
 
 /**

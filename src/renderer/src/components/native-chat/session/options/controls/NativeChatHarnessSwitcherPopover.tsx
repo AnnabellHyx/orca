@@ -18,10 +18,6 @@ import { agentMenuRowSupportsChat } from '../../../../../../../shared/agent-laun
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
-import {
-  filterAgentPickerEntries,
-  searchAgentPickerModels
-} from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type {
   SessionOptionDescriptor,
   SessionOptionsCliUpdate,
@@ -36,6 +32,7 @@ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWrit
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import {
   buildHarnessSwitcherChatEntries,
+  matchingHarnessSearchAgents,
   isInlineHarnessOptionRow,
   liveHarnessModelPane,
   commitHarnessRailPick,
@@ -105,19 +102,11 @@ function HarnessSwitcherBody({
     ...inlineOptions.filter((row) => row.category !== 'thought_level')
   ]
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
-  // The live agent lists from its catalog like every other agent; picks go to the live session.
   const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
-  const matchingAgents = useMemo(() => {
-    if (!searchQuery.trim()) {
-      return undefined
-    }
-    return [
-      ...new Set([
-        ...filterAgentPickerEntries(chatEntries, searchQuery).map((entry) => entry.agent),
-        ...searchAgentPickerModels(chatEntries, searchQuery).map((result) => result.entry.agent)
-      ])
-    ]
-  }, [chatEntries, searchQuery])
+  const matchingAgents = useMemo(
+    () => matchingHarnessSearchAgents(chatEntries, searchQuery),
+    [chatEntries, searchQuery]
+  )
   const search: AgentLaunchSetupSearch = {
     entries: chatEntries,
     current: {
@@ -144,10 +133,8 @@ function HarnessSwitcherBody({
       }
     }
   }
-
   const railPane = useAgentPickerRailPane()
   const hasRail = chatEntries.length > 0
-  // Room for the effort row and the pending-switch row under the rail.
   const footer = 2 * AGENT_PICKER_FOOTER_ROW_HEIGHT
   const bodyHeight = hasRail ? agentPickerBodyHeight(chatEntries.length, false, footer) : undefined
   const frame = (pane: ReactNode): ReactNode => (hasRail ? railPane.frame(pane) : pane)
@@ -319,7 +306,6 @@ function ObservedHarnessSwitcherPopover(
     detectionTarget,
     { wakeOnOpen: true }
   )
-  // Terminal-only rows start no catalog jobs; the live agent's catalog lists its models like any other's.
   const chatModel = useMemo(
     () =>
       observation.model.state === 'settled'
@@ -362,10 +348,8 @@ function ObservedHarnessSwitcherPopover(
   return <HarnessSwitcherBody {...props} entries={entries} agentOrder={agentOrder} />
 }
 
-// Why: the inventory settles a frame after the popover opens; the last list shown fills that frame.
 const lastShownEntries = new Map<string, AgentPickerEntry[]>()
 const MAX_LAST_SHOWN_ENTRY_SETS = 16
-
 function rememberLastShownEntries(key: string, entries: AgentPickerEntry[]): void {
   lastShownEntries.delete(key)
   lastShownEntries.set(key, entries)
@@ -377,7 +361,6 @@ function rememberLastShownEntries(key: string, entries: AgentPickerEntry[]): voi
   }
 }
 
-/** Live entries, with each agent's last loaded catalog standing in until its read settles. */
 function withLastShownEntries(
   live: AgentPickerEntry[],
   last: AgentPickerEntry[] | undefined
@@ -394,7 +377,6 @@ function withLastShownEntries(
   })
 }
 
-/** Mounted only while the composer model/harness popover is open so closed chats add zero overhead. */
 export function NativeChatHarnessSwitcherPopover(
   props: NativeChatHarnessSwitcherPopoverProps
 ): React.JSX.Element {
