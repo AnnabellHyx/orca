@@ -113,7 +113,7 @@ export function scanMarkdownLiteralRanges(source: string): readonly MarkdownLite
       return
     }
     const container = source.slice(start, end)
-    const label = container.length > MAX_RUN ? standaloneLinkLabel(container.trim()) : null
+    const label = standaloneLinkLabel(container.trim())
     const text = label ?? container
     let literal = text.length > MAX_CONTAINER
     let delimiters = 0

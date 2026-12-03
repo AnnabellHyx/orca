@@ -58,10 +58,12 @@ describe('Markdown literal ranges', () => {
 
   it('exempts a complete destination while bounding markup in the label', () => {
     const url = `https://example.com/${'_'.repeat(17_000)}`
+    const shorterUrl = `https://example.com/${'_'.repeat(600)}`
     const image = `![seed](data:image/png;base64,${'A'.repeat(17_000)})`
     const plainLabel = `[${'x'.repeat(1100)}](${url})`
     const runawayLabel = `[${'*x'.repeat(8000)}](${url})`
     expect(scanMarkdownLiteralRanges(plainLabel)).toEqual([])
+    expect(scanMarkdownLiteralRanges(`[link](${shorterUrl})`)).toEqual([])
     expect(scanMarkdownLiteralRanges(image)).toEqual([])
     expect(scanMarkdownLiteralRanges(runawayLabel)).toEqual([[0, runawayLabel.length]])
     expect(nativeChatFindText(runawayLabel)).toBe(runawayLabel)
