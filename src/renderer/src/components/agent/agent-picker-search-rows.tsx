@@ -152,15 +152,18 @@ function highlightText(text: string, query: string): ReactNode {
     .sort((a, b) => b.length - a.length)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   // The capture group keeps each match at an odd index of the split.
-  return text.split(new RegExp(`(${escaped.join('|')})`, 'gi')).map((piece, index) =>
-    index % 2 === 1 ? (
-      <mark key={index} className="bg-transparent font-semibold text-foreground">
+  let offset = 0
+  return text.split(new RegExp(`(${escaped.join('|')})`, 'gi')).map((piece, index) => {
+    const at = offset
+    offset += piece.length
+    return index % 2 === 1 ? (
+      <mark key={`${at}:${piece}`} className="bg-transparent font-semibold text-foreground">
         {piece}
       </mark>
     ) : (
-      <Fragment key={index}>{piece}</Fragment>
+      <Fragment key={`${at}:${piece}`}>{piece}</Fragment>
     )
-  )
+  })
 }
 
 /** The full-width rows under the card (ArrowUp from the first goes back to the search), or over

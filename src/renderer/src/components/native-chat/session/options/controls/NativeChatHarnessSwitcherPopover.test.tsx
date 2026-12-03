@@ -12,6 +12,12 @@ import { NativeChatSessionOptionPickers } from './NativeChatSessionOptionPickers
 import { TooltipProvider } from '../../../../ui/tooltip'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 
+// The switcher renders only while agent switching is released.
+vi.mock(
+  '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release',
+  () => ({ isAgentSessionProviderSwitchReleased: () => true })
+)
+
 afterEach(cleanup)
 
 const MODELS = {
