@@ -4,6 +4,7 @@ import {
 } from './orchestration-report-follow-up'
 import { formatBotItemReportHint, type BotItemReportFact } from '../../bots/bot-item-report-hint'
 import { BOT_ITEM_MAIL_SENDER } from '../../bots/bot-item-mail-sender'
+import { BOT_SIDE_CHAT_NOTICE_SENDER } from '../../bots/bot-side-chat-notice-sender'
 import { ORCHESTRATION_LEGACY_RUN_ID } from '../orchestration-rpc-contract'
 import { escapeTerminalControlCharacters } from '../../terminal/output/terminal-control-character-escape'
 
@@ -183,7 +184,11 @@ function formatLegacyAwareCheckMessages(
       }
       if (!legacyReadOnly && message.follow_up) {
         lines.push(`[${formatReportFollowUpLine(message.follow_up)}]`)
-      } else if (!legacyReadOnly && message.from_handle !== BOT_ITEM_MAIL_SENDER) {
+      } else if (
+        !legacyReadOnly &&
+        message.from_handle !== BOT_ITEM_MAIL_SENDER &&
+        message.from_handle !== BOT_SIDE_CHAT_NOTICE_SENDER
+      ) {
         const replyTarget = message.to_handle ?? checkedTerminal
         const replyFrom =
           replyTarget.startsWith('run:') || replyTarget.startsWith('dispatch:')

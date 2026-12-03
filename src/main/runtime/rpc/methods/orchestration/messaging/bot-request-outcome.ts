@@ -12,6 +12,7 @@ import {
 } from '../../../../../bots/bot-request-view'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { botOfSession } from '../../../../../bots/bot-session-tabs'
+import { notifySideChatTurnFailure } from '../../../../../bots/bot-side-chat-failure-notice'
 import { runtimeBotGroups } from '../../../../../bots/bot-group-runtime'
 import { awaitsAnswer } from '../../../../../bots/bot-request-policy'
 import { readBotTurn } from './bot-recipient'
@@ -159,7 +160,8 @@ export async function settleBotRequestFailure(
   runtime: OrcaRuntimeService,
   failure: StructuredAgentSessionRequestFailure
 ): Promise<void> {
-  if (!botOfSession(runtime.bots, failure.sessionId)) {
+  const bot = botOfSession(runtime.bots, failure.sessionId)
+  if (!bot) {
     return
   }
   const { error, submission } = await readChatRequestFailure(failure)
@@ -179,6 +181,7 @@ export async function settleBotRequestFailure(
   // it once a later send in that chat is accepted (settleStructuredMailAttempt's 'rejected' case).
   if (failure.kind === 'refused-send' && submission && agentSubmissionNeverHandedOver(submission)) {
     await tellPendingNotStarted(runtime, failure, submission, reason)
+    await notifySideChatTurnFailure(runtime, bot, failure, { error, why, reason })
     return
   }
   // A refused send settles only itself: other agents' mail refused says nothing of earlier requests.
@@ -187,6 +190,7 @@ export async function settleBotRequestFailure(
     reason,
     refusedSend: failure.kind === 'refused-send'
   })
+  await notifySideChatTurnFailure(runtime, bot, failure, { error, why, reason })
 }
 
 /** The open requests a send never handed to its agent carried each get their one notice. A sender

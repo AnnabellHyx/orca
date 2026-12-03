@@ -31,7 +31,7 @@ import {
   type StructuredAgentSessionCloseOutcome
 } from '../runtime/agent-session/lifecycle/structured-agent-session-close'
 import type { BotController } from './bot-controller'
-import { closeReplacedBotChat, dropReplacedChatMail } from './bot-chat-replacement'
+import { runtimeBotChatReplacement } from './bot-chat-replacement'
 import { carryQueuedMessages, type QueuedCarryHost } from './bot-chat-queued-carry'
 import type { TookOverNotice } from '../../shared/native-chat/took-over-notice'
 import {
@@ -67,8 +67,8 @@ export type BotChatDependencies = {
   closeChat: (
     sessionId: string
   ) => Promise<Pick<StructuredAgentSessionCloseOutcome, 'stopped' | 'reason'>>
-  /** Ends the mail a replaced Chat never read; its senders hear the bot started a new Chat. */
-  dropUnreadMail: (bot: Bot, replacedSessionId: string | null) => Promise<void>
+  /** Ends the mail a replaced Chat never read and hands over active Runs to the replacement. */
+  dropUnreadMail: (bot: Bot, replaced: string | null, next?: string) => Promise<void>
 }
 
 /** Who a bot chat's message is from: absent, a person; else another agent, or one of Orca's own turns. */
@@ -105,7 +105,7 @@ export function botChatSessions(deps: BotChatDependencies) {
     // Saved before anything else can fail, so the bot never loses a Chat it made.
     await deps.bots.setChatSession(bot.id, sessionId)
     await carryQueuedMessages(host, bot.chatSessionId, sessionId)
-    await deps.dropUnreadMail(bot, bot.chatSessionId)
+    await deps.dropUnreadMail(bot, bot.chatSessionId, sessionId)
     await nameNewHome(host, { ...bot, chatSessionId: sessionId }, bot.chatSessionId)
     return sessionId
   }
@@ -359,7 +359,6 @@ export function runtimeBotChats(runtime: OrcaRuntimeService) {
       await startBotSession(runtime, bot, { sessionId, actsFor: { actsFor: [...OWNER_ACTS_FOR] } })
     },
     showTab: (bot, sessionId) => showBotSessionTab(runtime, bot, sessionId),
-    closeChat: (sessionId) => closeReplacedBotChat(runtime, sessionId),
-    dropUnreadMail: (bot, replaced) => dropReplacedChatMail(runtime, bot.id, replaced)
+    ...runtimeBotChatReplacement(runtime)
   })
 }
