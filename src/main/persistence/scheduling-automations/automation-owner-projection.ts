@@ -217,12 +217,27 @@ export function automationOwnerPrecondition(
     : null
 }
 
+const automationsByIdCache = new WeakMap<readonly Automation[], Map<string, Automation>>()
+
+function findAutomationById(list: readonly Automation[] | undefined, id: string) {
+  if (!list?.length) {
+    return undefined
+  }
+  const cached = automationsByIdCache.get(list)
+  if (cached) {
+    return cached.get(id)
+  }
+  const byId = new Map(list.map((entry) => [entry.id, entry]))
+  automationsByIdCache.set(list, byId)
+  return byId.get(id)
+}
+
 export function automationChangeSelector(
   state: PersistedState,
   storageAuthority: AutomationStorageAuthority,
   id: string
 ): AutomationChangeSelector | null {
-  const automation = (state.automations ?? []).find((entry) => entry.id === id)
+  const automation = findAutomationById(state.automations, id)
   return automation
     ? toAutomationChangeSelector(
         projectAutomationSelector(

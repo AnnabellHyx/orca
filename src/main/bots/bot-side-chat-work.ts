@@ -20,15 +20,6 @@ const itemStatusLabel = (status: BotItemStatus): string =>
   status === 'working' ? 'in progress' : status.replace('_', ' ')
 
 export type ActiveDispatchSummary = { id: string; title: string | null }
-export type SideChatRunWork = {
-  runIds: string[]
-  workers: ActiveDispatchSummary[]
-  hasActiveRuns: boolean
-}
-export type SideChatActiveWork = SideChatRunWork & {
-  items: BotItemRecord[]
-  totalItems: number
-}
 
 export const shortNoticeHash = (parts: readonly unknown[]): string =>
   createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
@@ -104,23 +95,33 @@ function queryActiveDispatches(
   })
 }
 
-function hasPendingRunActivity(db: OrchestrationDb, runIds: readonly string[]): boolean {
-  if (runIds.length === 0) {
+function hasPendingRunActivity(
+  db: OrchestrationDb,
+  runIds: readonly string[],
+  sessionIds: readonly string[]
+): boolean {
+  if (runIds.length > 0) {
+    const runRow = db.db
+      .prepare(
+        `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?)) AND read = 0 AND delivery_contract = 'current_delivery'
+         UNION ALL SELECT 1 FROM question_threads WHERE run_id IN (SELECT value FROM json_each(?)) AND status = 'pending' LIMIT 1`
+      )
+      .get(JSON.stringify(runIds.map((id) => `run:${id}`)), JSON.stringify(runIds))
+    if (runRow !== undefined) {
+      return true
+    }
+  }
+  if (sessionIds.length === 0) {
     return false
   }
-  const hasUnread =
-    db.db
-      .prepare(
-        `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?)) AND read = 0 AND delivery_contract = 'current_delivery' LIMIT 1`
-      )
-      .get(JSON.stringify(runIds.map((id) => `run:${id}`))) !== undefined
+  const takenBy = JSON.stringify(sessionIds.map((id) => `session:${id}`))
   return (
-    hasUnread ||
     db.db
       .prepare(
-        `SELECT 1 FROM question_threads WHERE run_id IN (SELECT value FROM json_each(?)) AND status = 'pending' LIMIT 1`
+        `SELECT 1 FROM bot_requests WHERE taken_by IN (SELECT value FROM json_each(?)) AND awaiting = 1
+         UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by IN (SELECT value FROM json_each(?)) AND awaiting = 1 LIMIT 1`
       )
-      .get(JSON.stringify(runIds)) !== undefined
+      .get(takenBy, takenBy) !== undefined
   )
 }
 
@@ -128,8 +129,8 @@ function hasPendingRunActivity(db: OrchestrationDb, runIds: readonly string[]): 
 export function readSideChatRuns(
   db: OrchestrationDb,
   fromIds: readonly OrcaSessionId[],
-  includeCreatedDispatches = false
-): SideChatRunWork {
+  includeCreated = false
+) {
   const runIds = [
     ...new Set(
       fromIds.flatMap((orcaSessionId) =>
@@ -142,14 +143,17 @@ export function readSideChatRuns(
   const workersById = new Map<string, ActiveDispatchSummary>()
   for (const w of [
     ...queryActiveDispatches(db, 'run_id', runIds),
-    ...(includeCreatedDispatches
-      ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds)
-      : [])
+    ...(includeCreated ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds) : [])
   ]) {
     workersById.set(w.id, workersById.get(w.id) ?? w)
   }
   const workers = [...workersById.values()].slice(0, NOTICE_LIMIT)
-  return { runIds, workers, hasActiveRuns: workers.length > 0 || hasPendingRunActivity(db, runIds) }
+  return {
+    runIds,
+    workers,
+    hasActiveRuns:
+      workers.length > 0 || hasPendingRunActivity(db, runIds, includeCreated ? fromIds : [])
+  }
 }
 
 /** Reads Runs, active workers, and open items owned by a side chat without scanning closed history. */
@@ -160,7 +164,7 @@ export async function readSideChatActiveWork(
   fromIds: readonly OrcaSessionId[],
   chatId: string,
   options: { includeItems: boolean; includeCreatedDispatches?: boolean }
-): Promise<SideChatActiveWork> {
+) {
   const runs = readSideChatRuns(db, fromIds, options.includeCreatedDispatches)
   if (!options.includeItems) {
     return { ...runs, items: [], totalItems: 0 }
@@ -225,12 +229,12 @@ export function botSideChatRoot(
 export const hasUnreadSideChatNotice = (
   db: OrchestrationDb,
   toHandle: string,
-  payloadField: 'sideChatHandover' | 'sideChatFailure',
+  field: 'sideChatHandover' | 'sideChatFailure',
   chatRoot: string
 ): boolean =>
   db.db
     .prepare(
-      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${payloadField}') = ? LIMIT 1`
+      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
     )
     .get(toHandle, BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
@@ -248,13 +252,10 @@ export function postSideChatNotice(
 ): void {
   const to = formatOrcaSessionAddress(n.target)
   db.insertMessage({
-    id: n.id,
+    ...n,
     from: BOT_SIDE_CHAT_NOTICE_SENDER,
     to,
-    type: n.type,
     priority: n.type === 'escalation' ? 'high' : 'normal',
-    subject: n.subject,
-    body: n.body,
     payload: JSON.stringify(n.payload),
     orcaAuthored: 'side-chat-notice'
   })

@@ -86,21 +86,11 @@ const botRecord = (sessionId: string, conversationName?: string) =>
   )
 
 function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test proxy wraps each BotItemsStore method in Promise.resolve.
-  return new Proxy(
-    {},
-    {
-      get: (_target, prop) => {
-        if (prop === 'then') {
-          return undefined
-        }
-        const value = Reflect.get(store, prop)
-        return typeof value === 'function'
-          ? (...args: unknown[]) => Promise.resolve(Reflect.apply(value, store, args))
-          : value
-      }
-    }
-  ) as BotItemsRemote
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
+  return {
+    openInChats: (botId: string, chatIds: readonly string[], limit: number) =>
+      Promise.resolve(store.openInChats(botId, chatIds, limit))
+  } as unknown as BotItemsRemote
 }
 
 function makeFakeHost(
@@ -578,16 +568,28 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       { kind: 'bot', botId: bot.id, chatId: CLEARED_ROOT }
     )
     expect(createdItem.uid).toBeTruthy()
-    const elevenAutos = Array.from({ length: 11 }, (_, idx) => ({
-      id: `auto-cleared-${idx + 1}`,
-      name: `Wait #${idx + 1}`,
-      enabled: true,
-      bot: {
-        botId: bot.id,
-        runsIn: 'chat' as const,
-        chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+    const elevenAutos = [
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        id: `auto-cleared-${idx + 1}`,
+        name: `Wait #${idx + 1}`,
+        enabled: true,
+        bot: {
+          botId: bot.id,
+          runsIn: 'chat' as const,
+          chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+        }
+      })),
+      {
+        id: 'auto-cleared-paused',
+        name: 'Paused wait',
+        enabled: false,
+        bot: {
+          botId: bot.id,
+          runsIn: 'chat' as const,
+          chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+        }
       }
-    }))
+    ]
     const batchCalls: { id: string; updates: { bot?: unknown } }[][] = []
     Object.assign(runtime, {
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
@@ -601,15 +603,16 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const closedCleared = await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })
     expect(closedCleared.stopped).toBe(true)
     expect(batchCalls).toHaveLength(1)
-    expect(batchCalls[0]).toHaveLength(11)
-    expect(batchCalls[0]?.[10]).toEqual({
-      id: 'auto-cleared-11',
+    expect(batchCalls[0]).toHaveLength(12)
+    expect(batchCalls[0]?.[11]).toEqual({
+      id: 'auto-cleared-paused',
       updates: { bot: { botId: bot.id, runsIn: 'chat' } }
     })
     const afterCleared = messagesFor(db, nextHome)
     expect(afterCleared).toHaveLength(beforeClearedCount + 1)
     expect(afterCleared.at(-1)?.body).toContain(`chat:${CLEARED_ROOT}`)
     expect(afterCleared.at(-1)?.body).toContain('Track cleared lane follow-up')
+    expect(afterCleared.at(-1)?.body).not.toContain('Paused wait')
 
     // Repeating handover while unread is idempotent; once Home reads it, a subsequent close notifies again.
     const repeat = await handOverBotChatToHome(runtime, currentBot, {

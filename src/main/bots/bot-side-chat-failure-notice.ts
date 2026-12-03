@@ -10,20 +10,7 @@ import {
   type ChatRequestError
 } from '../runtime/orchestration/workers/turn-stops/chat-worker-error-words'
 import { readChatWorkerUsageLimit } from '../runtime/orchestration/workers/turn-stops/chat-worker-usage-limit-read'
-import {
-  botSideChatRoot,
-  cleanInlineText,
-  collectCandidateOrcaIds,
-  formatSideChatWorkLines,
-  hasUnreadSideChatNotice,
-  postSideChatNotice,
-  readSideChatActiveWork,
-  resolveBotHomeNoticeTarget,
-  resolveChatRoot,
-  shortNoticeHash,
-  sideChatLabel,
-  sideChatSubjectName
-} from './bot-side-chat-work'
+import * as sideChatWork from './bot-side-chat-work'
 
 const REASON_MAX_CHARS = 500
 
@@ -43,7 +30,12 @@ export async function notifySideChatTurnFailure(
     }
     const store = readAgentSessionRecordStore()
     const record = store?.getRecord(failure.sessionId) ?? null
-    const chatRoot = botSideChatRoot(bot, failure.sessionId, runtime.lookAround, record)
+    const chatRoot = sideChatWork.botSideChatRoot(
+      bot,
+      failure.sessionId,
+      runtime.lookAround,
+      record
+    )
     if (!chatRoot) {
       return false
     }
@@ -57,39 +49,39 @@ export async function notifySideChatTurnFailure(
       return false
     }
     const db = runtime.getOrchestrationDb()
-    const fromIds = collectCandidateOrcaIds([failure.sessionId], chatRoot)
-    const work = await readSideChatActiveWork(runtime, db, bot.id, fromIds, chatRoot, {
+    const fromIds = sideChatWork.collectCandidateOrcaIds([failure.sessionId], chatRoot)
+    const work = await sideChatWork.readSideChatActiveWork(runtime, db, bot.id, fromIds, chatRoot, {
       includeItems: true,
       includeCreatedDispatches: true
     })
     if (!work.hasActiveRuns && work.items.length === 0) {
       return false
     }
-    const home = await resolveBotHomeNoticeTarget(runtime, bot)
-    if (!home || resolveChatRoot(home) === chatRoot) {
+    const home = await sideChatWork.resolveBotHomeNoticeTarget(runtime, bot)
+    if (!home || sideChatWork.resolveChatRoot(home) === chatRoot) {
       return false
     }
     const to = formatOrcaSessionAddress(home)
-    const noticeId = `msg_sidefail_${shortNoticeHash([bot.id, chatRoot, failure.kind, failure.id])}`
+    const noticeId = `msg_sidefail_${sideChatWork.shortNoticeHash([bot.id, chatRoot, failure.kind, failure.id])}`
     if (
       db.getMessageById(noticeId) ||
-      hasUnreadSideChatNotice(db, to, 'sideChatFailure', chatRoot)
+      sideChatWork.hasUnreadSideChatNotice(db, to, 'sideChatFailure', chatRoot)
     ) {
       return false
     }
     const title = (record ?? store?.getRecord(chatRoot))?.conversationName ?? null
-    const reasonText = cleanInlineText(detail.reason, REASON_MAX_CHARS)
-    const workLines = formatSideChatWorkLines(work)
+    const reasonText = sideChatWork.cleanInlineText(detail.reason, REASON_MAX_CHARS)
+    const workLines = sideChatWork.formatSideChatWorkLines(work)
     if (work.hasActiveRuns && work.workers.length === 0) {
       workLines.push('This side chat still holds active Run mail or pending worker questions.')
     }
-    postSideChatNotice(runtime, db, {
+    sideChatWork.postSideChatNotice(runtime, db, {
       id: noticeId,
       target: home,
       type: 'escalation',
-      subject: `Side chat ${sideChatSubjectName(chatRoot, title)} failed a turn`,
+      subject: `Side chat ${sideChatWork.sideChatSubjectName(chatRoot, title)} failed a turn`,
       body: [
-        `Side chat ${sideChatLabel(chatRoot, title)} failed a turn while holding active work and did not auto-recover.`,
+        `Side chat ${sideChatWork.sideChatLabel(chatRoot, title)} failed a turn while holding active work and did not auto-recover.`,
         ...(reasonText ? [`Error: ${reasonText}`] : []),
         ...workLines,
         'Check or retry that side chat, or take over its active items and workers from Home Chat.'
