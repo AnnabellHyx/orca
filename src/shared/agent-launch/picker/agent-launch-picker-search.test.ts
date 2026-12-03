@@ -11,7 +11,11 @@ const entry = (agent: 'claude' | 'codex', label: string, model: string): AgentPi
   defaultSurface: 'chat',
   terminal: {},
   structured: {},
-  catalog: { origin: 'probe', fetchedAt: 1, models: [{ id: model, label: model, efforts: [] }] },
+  catalog: {
+    origin: 'probe',
+    fetchedAt: 1,
+    models: [{ id: model, label: model, efforts: [], isDefault: false }]
+  },
   catalogRead: 'settled'
 })
 

@@ -146,18 +146,21 @@ function SessionOptionPopover(props: {
   const targetSelection = harnessSwitch?.targetSelection
   const shownAgent = harnessSwitch ? harnessSwitch.selectedAgent : null
   const shownAgentLabel = shownAgent ? structuredAgentLabel(shownAgent) : null
-  const modelLabel =
-    harnessSwitch?.targetModelLabel ??
-    targetSelection?.options?.model ??
-    (pendingSwitch ? (pendingSwitch.model ?? shownAgentLabel ?? liveModelLabel) : liveModelLabel)
-  const liveOptionsLabel = nativeChatOptionValuesLabel(options, say)
-  const optionsLabel = harnessSwitchOptionsLabel(
-    targetSelection,
-    pendingSwitch,
-    liveOptionsLabel,
-    say
-  )
-  const baseTooltipLabel = pendingSwitch
+  // A pick for another agent shows its own model and effort, never the live agent's.
+  const picked = Boolean(targetSelection || pendingSwitch)
+  const pickedEffort = targetSelection ? targetSelection.options?.effort : pendingSwitch?.effort
+  const modelLabel = targetSelection
+    ? (harnessSwitch?.targetModelLabel ?? targetSelection.options?.model ?? shownAgentLabel ?? '')
+    : pendingSwitch
+      ? (pendingSwitch.model ?? shownAgentLabel ?? liveModelLabel)
+      : liveModelLabel
+  const pickedEffortChoice = pickedEffort ? { value: pickedEffort, label: pickedEffort } : null
+  const optionsLabel = picked
+    ? pickedEffortChoice
+      ? nativeChatSessionChoiceShortLabel(pickedEffortChoice, say, 'effort')
+      : ''
+    : nativeChatOptionValuesLabel(options, say)
+  const baseTooltipLabel = picked
     ? [modelLabel, shownAgentLabel !== modelLabel ? shownAgentLabel : null, optionsLabel || null]
         .filter(Boolean)
         .join(' · ')
@@ -178,9 +181,7 @@ function SessionOptionPopover(props: {
       )
     : null
   const modelName =
-    knownModel || pendingSwitch
-      ? pillAccessibleName(modelTitle, baseTooltipLabel, t)
-      : baseTooltipLabel
+    knownModel || picked ? pillAccessibleName(modelTitle, baseTooltipLabel, t) : baseTooltipLabel
   const optionsTitle = nativeChatOptionsPillTitle(options, say)
   const modelReason = nativeChatSessionOptionDisabledReason(model.disabledReason, say)
   const optionsReason =
@@ -229,14 +230,14 @@ function SessionOptionPopover(props: {
         tooltipLabel={baseTooltipLabel}
         pendingSwitchHint={pendingSwitchHint}
         accessibleName={
-          optionsLabel && !pendingSwitch
+          optionsLabel && !picked
             ? `${modelName}, ${pillAccessibleName(optionsTitle, optionsLabel, t)}`
             : modelName
         }
         disabled={!canOpen}
         disabledReason={harnessSwitch ? null : (modelReason ?? optionsReason)}
         dispatched={
-          !pendingSwitch &&
+          !picked &&
           (sessionOptionDispatchUnconfirmed(model) ||
             options.some(sessionOptionDispatchUnconfirmed))
         }
@@ -256,7 +257,7 @@ function SessionOptionPopover(props: {
         collisionPadding={8}
         className={
           harnessSwitch
-            ? 'flex max-h-(--radix-popover-content-available-height) w-[min(26rem,var(--radix-popover-content-available-width))] max-w-(--radix-popover-content-available-width) flex-col'
+            ? 'flex max-h-(--radix-popover-content-available-height) w-[min(26rem,var(--radix-popover-content-available-width))] max-w-(--radix-popover-content-available-width) flex-col has-[[data-picker-pending]]:invisible'
             : 'flex w-96 max-w-(--radix-popover-content-available-width) flex-col'
         }
         onOpenAutoFocus={(event) => {

@@ -123,7 +123,7 @@ export function AgentLaunchSetupPanel({
   const searching = Boolean(search && modelQuery.trim())
   const results = searching && search ? searchAgentPickerModels(search.entries, modelQuery) : []
   const agentResults =
-    searching && search
+    searching && search && !search.modelsOnly
       ? filterAgentPickerEntries(search.entries, modelQuery).filter(
           (candidate) => candidate.surfaces.length > 0
         )
@@ -181,7 +181,7 @@ export function AgentLaunchSetupPanel({
     )
   }
   const focusSearch = () =>
-    modelList.current?.querySelector('[cmdk-input]')?.focus({ preventScroll: true })
+    modelList.current?.querySelector<HTMLElement>('[cmdk-input]')?.focus({ preventScroll: true })
   const isLevel = (row: (typeof state.optionRows)[number]) =>
     row.category === 'thought_level' && row.kind.type === 'select'
   const optionRows = installed

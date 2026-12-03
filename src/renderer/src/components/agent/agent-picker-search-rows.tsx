@@ -35,6 +35,8 @@ export type AgentLaunchSetupSearch = {
   onPick: (setup: AgentPickerSetup, close: boolean) => void
   /** An agent named by the search, picked as it is. */
   onPickAgent: (entry: AgentPickerEntry, close: boolean) => void
+  /** Lists only models; a typed agent name finds that agent's models. */
+  modelsOnly?: boolean
   /** Rows under the card, which a search also lists. */
   choices?: readonly AgentPickerChoice[]
   /** Choices a search lists ahead of those rows, shown elsewhere when not searching. */
@@ -86,7 +88,7 @@ export function AgentPickerSearchResults({
           disabled={disabled}
           onSelect={() => onPickAgent(candidate)}
         >
-          <AgentVariantIcon agent={candidate.agent} size={14} />
+          <AgentVariantIcon agent={candidate.agent} size={14} className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
           {candidate.defaultSurface === 'chat' && entrySetupLabel(candidate) ? (
             <span className="text-xs text-muted-foreground">{entrySetupLabel(candidate)}</span>
@@ -110,7 +112,7 @@ export function AgentPickerSearchResults({
             data-current={checked}
             onSelect={() => onPick(setup)}
           >
-            <AgentVariantIcon agent={setup.entry.agent} size={14} />
+            <AgentVariantIcon agent={setup.entry.agent} size={14} className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1 truncate">
               {highlightText([setup.model.label, effort?.label].filter(Boolean).join(' · '), query)}
             </span>
@@ -140,35 +142,25 @@ export function AgentPickerSearchResults({
   )
 }
 
-/** The mock's search rows make the model and its owning agent independently scannable. */
+/** Bolds each typed word in a label, so the model and its agent stay independently scannable. */
 function highlightText(text: string, query: string): ReactNode {
-  const needle = query.trim()
-  if (!needle) {
+  const words = query.trim().split(/\s+/).filter(Boolean)
+  if (!words.length) {
     return text
   }
-  const lower = text.toLocaleLowerCase()
-  const queryLower = needle.toLocaleLowerCase()
-  const pieces: ReactNode[] = []
-  let cursor = 0
-  let index = lower.indexOf(queryLower)
-  while (index !== -1) {
-    if (index > cursor) {
-      pieces.push(text.slice(cursor, index))
-    }
-    pieces.push(
-      <mark key={`${index}-${cursor}`} className="bg-transparent font-semibold text-foreground">
-        {text.slice(index, index + needle.length)}
+  const escaped = words
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  // The capture group keeps each match at an odd index of the split.
+  return text.split(new RegExp(`(${escaped.join('|')})`, 'gi')).map((piece, index) =>
+    index % 2 === 1 ? (
+      <mark key={index} className="bg-transparent font-semibold text-foreground">
+        {piece}
       </mark>
+    ) : (
+      <Fragment key={index}>{piece}</Fragment>
     )
-    cursor = index + needle.length
-    index = lower.indexOf(queryLower, cursor)
-  }
-  if (cursor < text.length) {
-    pieces.push(text.slice(cursor))
-  }
-  return pieces.length
-    ? pieces.map((piece, index) => <Fragment key={index}>{piece}</Fragment>)
-    : text
+  )
 }
 
 /** The full-width rows under the card (ArrowUp from the first goes back to the search), or over

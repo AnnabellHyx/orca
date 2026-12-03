@@ -29,6 +29,12 @@ import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import {
+  lastShownEntriesFor,
+  useHiddenWhileOpening,
+  rememberLastShownEntries,
+  withLastShownEntries
+} from './native-chat-harness-switcher-opening'
+import {
   buildHarnessSwitcherChatEntries,
   matchingHarnessSearchAgents,
   isInlineHarnessOptionRow,
@@ -64,8 +70,11 @@ function HarnessSwitcherBody({
   onSetOption,
   onAction,
   onClose,
-  onNotePick
+  onNotePick,
+  pending
 }: NativeChatHarnessSwitcherPopoverProps & {
+  /** Agents still loading with none shown yet: the picker stays hidden rather than flash a stand-in list. */
+  pending?: boolean
   entries: AgentPickerEntry[]
   paneAgent: TuiAgent | null
   onSelectPane: (agent: TuiAgent) => void
@@ -93,6 +102,10 @@ function HarnessSwitcherBody({
     ? (chatEntries.find((entry) => entry.agent === currentPaneAgent) ?? null)
     : null
   const showingLiveActive = currentPaneAgent === harnessSwitch.activeAgent
+  const paneCatalogUnread =
+    paneEntry !== null &&
+    (paneEntry.catalogRead === undefined || paneEntry.catalogRead === 'pending')
+  const hidden = useHiddenWhileOpening(Boolean(pending) || paneCatalogUnread)
   const inlineOptions = options.filter(isInlineHarnessOptionRow)
   const extraOptions = options.filter((row) => !isInlineHarnessOptionRow(row))
   const orderedInlineOptions = [
@@ -107,9 +120,14 @@ function HarnessSwitcherBody({
   )
   const search: AgentLaunchSetupSearch = {
     entries: chatEntries,
+    modelsOnly: true,
     current: {
       agent: harnessSwitch.selectedAgent as TuiAgent,
-      model: harnessSwitch.pendingSwitch?.model
+      model:
+        harnessSwitch.pendingSwitch?.model ??
+        (harnessSwitch.selectedAgent === harnessSwitch.activeAgent && model.kind.type === 'select'
+          ? String(model.fallbackModel ?? model.kind.currentValue ?? '')
+          : undefined)
     },
     onPick: (result, close) => {
       onNotePick()
@@ -141,6 +159,7 @@ function HarnessSwitcherBody({
       className="scrollbar-sleek flex min-h-0 flex-col overflow-y-auto [&_[cmdk-list]]:min-h-18 [&_[cmdk-root]]:min-h-28"
       style={{ height: bodyHeight }}
       data-agent-launch-picker="true"
+      data-picker-pending={hidden || undefined}
       onKeyDownCapture={returnToAgentRail}
     >
       {hasRail ? (
@@ -336,7 +355,7 @@ function ObservedHarnessSwitcherPopover(
   const cacheKey = harnessSwitch.worktreeId ?? JSON.stringify(detectionTarget ?? null)
   const settled = observation.model.state === 'settled'
   const entries = useMemo(
-    () => withLastShownEntries(settled ? observedEntries : [], lastShownEntries.get(cacheKey)),
+    () => withLastShownEntries(settled ? observedEntries : [], lastShownEntriesFor(cacheKey)),
     [settled, observedEntries, cacheKey]
   )
   useLayoutEffect(() => {
@@ -344,36 +363,14 @@ function ObservedHarnessSwitcherPopover(
       rememberLastShownEntries(cacheKey, entries)
     }
   }, [settled, entries, cacheKey])
-  return <HarnessSwitcherBody {...props} entries={entries} agentOrder={agentOrder} />
-}
-
-const lastShownEntries = new Map<string, AgentPickerEntry[]>()
-const MAX_LAST_SHOWN_ENTRY_SETS = 16
-function rememberLastShownEntries(key: string, entries: AgentPickerEntry[]): void {
-  lastShownEntries.delete(key)
-  lastShownEntries.set(key, entries)
-  if (lastShownEntries.size > MAX_LAST_SHOWN_ENTRY_SETS) {
-    const oldest = lastShownEntries.keys().next().value
-    if (oldest !== undefined) {
-      lastShownEntries.delete(oldest)
-    }
-  }
-}
-
-function withLastShownEntries(
-  live: AgentPickerEntry[],
-  last: AgentPickerEntry[] | undefined
-): AgentPickerEntry[] {
-  if (!live.length) {
-    return last ?? live
-  }
-  return live.map((entry) => {
-    const unread = entry.catalogRead === undefined || entry.catalogRead === 'pending'
-    const shown = unread && last?.find((e) => e.agent === entry.agent)
-    return shown && shown.catalogRead === 'settled'
-      ? { ...entry, catalog: shown.catalog, catalogRead: shown.catalogRead }
-      : entry
-  })
+  return (
+    <HarnessSwitcherBody
+      {...props}
+      entries={entries}
+      agentOrder={agentOrder}
+      pending={!settled && entries.length === 0}
+    />
+  )
 }
 
 export function NativeChatHarnessSwitcherPopover(

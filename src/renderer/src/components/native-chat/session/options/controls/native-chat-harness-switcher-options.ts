@@ -6,6 +6,7 @@ import type {
   AgentPickerEntry
 } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { AgentSessionPendingProviderSwitchSummary } from '../../../../../../../shared/agent-session/agent-session-wire'
+import { agentLaunchSetupState } from '../../../../agent/agent-launch-setup-state'
 import { agentPickerEffectiveChoices } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-effective-choices'
 import {
   filterAgentPickerEntries,
@@ -60,7 +61,7 @@ export function harnessRailPick(
   entry: AgentPickerEntry | undefined,
   /** A switch request in flight, which `selectedAgent` doesn't show yet. */
   switching = false
-): { agent: string; options?: Record<string, string> } | null {
+): { agent: string; options?: Record<string, string>; modelLabel?: string } | null {
   if (next === activeAgent && (selectedAgent !== activeAgent || switching)) {
     return { agent: activeAgent }
   }
@@ -76,9 +77,21 @@ export function harnessRailPick(
     return { agent: next }
   }
   const draft: AgentPickerDraft = { agent: entry.agent, surface: 'chat', choices: {} }
+  // The model and effort its pane checks, so the composer shows what the next message runs on.
+  const shown = agentLaunchSetupState(entry, draft)
+  const model = shown.models.find((candidate) => candidate.id === shown.currentModel)
+  const effort = shown.optionRows.find((row) => row.id === 'effort')?.kind
+  const options = {
+    ...(shown.currentModel ? { model: shown.currentModel } : {}),
+    ...(effort?.type === 'select' && typeof effort.currentValue === 'string'
+      ? { effort: effort.currentValue }
+      : {}),
+    ...switchOptionsFromChoices(agentPickerEffectiveChoices(entry, draft))
+  }
   return {
     agent: next,
-    options: switchOptionsFromChoices(agentPickerEffectiveChoices(entry, draft))
+    ...(Object.keys(options).length ? { options } : {}),
+    ...(model ? { modelLabel: model.label } : {})
   }
 }
 
@@ -101,7 +114,7 @@ export function commitHarnessRailPick(
   )
   if (pick) {
     onNotePick()
-    void harnessSwitch.switchTo(pick.agent, pick.options)
+    void harnessSwitch.switchTo(pick.agent, pick.options, pick.modelLabel)
   }
 }
 
