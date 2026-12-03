@@ -104,11 +104,10 @@ export function NativeChatHarnessAgentModelPane({
         if (live && !live.settable) {
           return
         }
-        const previousEffort = setup.getDraft()?.choices.options?.effort
         setup.change(next)
+        // Effort is a slider: arrow keys step through it, so a level keeps the picker open.
         if (edit === 'choice' || edit === 'speed') {
-          const effortPicked = edit === 'choice' && next.choices.options?.effort !== previousEffort
-          commitDraft(next, effortPicked)
+          commitDraft(next, false)
         }
       }}
       onPickModel={(next, close) => {
