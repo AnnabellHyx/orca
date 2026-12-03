@@ -6,7 +6,7 @@ import type { RuntimeStore } from '../../construction/runtime-store-contract'
  *  `update` performs, so the batch path cannot carry them. */
 export type RuntimeAutomationBatchUpdate = {
   id: string
-  updates: Pick<AutomationUpdateInput, 'enabled' | 'createdBy'>
+  updates: Pick<AutomationUpdateInput, 'enabled' | 'createdBy' | 'bot'>
 }
 
 /**
@@ -28,7 +28,8 @@ export async function updateRuntimeAutomations(
       id,
       updates: {
         ...(updates.enabled !== undefined ? { enabled: updates.enabled } : {}),
-        ...(updates.createdBy !== undefined ? { createdBy: updates.createdBy } : {})
+        ...(updates.createdBy !== undefined ? { createdBy: updates.createdBy } : {}),
+        ...(updates.bot !== undefined ? { bot: updates.bot } : {})
       }
     }))
   )

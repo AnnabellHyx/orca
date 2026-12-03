@@ -1,12 +1,10 @@
 // Notifies Home Chat once when a non-Home bot side chat hits an unrecovered turn failure while
 // holding active work; stays completely silent on normal auto-resuming usage-limit pauses.
 import type { Bot } from '../../shared/bot-types'
-import { BOT_SIDE_CHAT_NOTICE_SENDER } from '../../shared/bots/bot-side-chat-notice-sender'
 import { formatOrcaSessionAddress } from '../../shared/agent-session/identity/orca-session-address'
 import type { StructuredAgentSessionRequestFailure } from '../native-chat/agent-session-wire/observations/structured-agent-session-request-failures'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
-import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import {
   isSenderOwnRejection,
   type ChatRequestError
@@ -17,6 +15,7 @@ import {
   cleanInlineText,
   collectCandidateOrcaIds,
   formatSideChatWorkLines,
+  hasUnreadSideChatNotice,
   postSideChatNotice,
   readSideChatActiveWork,
   resolveBotHomeNoticeTarget,
@@ -27,17 +26,6 @@ import {
 } from './bot-side-chat-work'
 
 const REASON_MAX_CHARS = 500
-
-const hasUnreadSideChatFailureNotice = (
-  db: OrchestrationDb,
-  toHandle: string,
-  chatRoot: string
-): boolean =>
-  db.db
-    .prepare(
-      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.sideChatFailure') = ? LIMIT 1`
-    )
-    .get(toHandle, BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
 export async function notifySideChatTurnFailure(
   runtime: OrcaRuntimeService,
@@ -83,7 +71,10 @@ export async function notifySideChatTurnFailure(
     }
     const to = formatOrcaSessionAddress(home)
     const noticeId = `msg_sidefail_${shortNoticeHash([bot.id, chatRoot, failure.kind, failure.id])}`
-    if (db.getMessageById(noticeId) || hasUnreadSideChatFailureNotice(db, to, chatRoot)) {
+    if (
+      db.getMessageById(noticeId) ||
+      hasUnreadSideChatNotice(db, to, 'sideChatFailure', chatRoot)
+    ) {
       return false
     }
     const title = (record ?? store?.getRecord(chatRoot))?.conversationName ?? null

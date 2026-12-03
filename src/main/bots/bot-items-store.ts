@@ -78,14 +78,11 @@ export class BotItemsStore extends BotItemsOwner {
       )
       .all(...args, limit)
       .map(itemRecordOf)
-    const total =
+    const countRow =
       items.length < limit
-        ? items.length
-        : Number(
-            this.db.prepare(`SELECT COUNT(*) AS count FROM items WHERE ${where}`).get(...args)
-              ?.count ?? items.length
-          )
-    return { items, total }
+        ? null
+        : this.db.prepare(`SELECT COUNT(*) AS count FROM items WHERE ${where}`).get(...args)
+    return { items, total: countRow ? Number(countRow.count ?? items.length) : items.length }
   }
 
   shrinkMemory(): void {

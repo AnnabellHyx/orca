@@ -71,7 +71,22 @@ function makeBot(chatSessionId: string = HOME, agent: 'codex' | 'claude' = 'code
   }
 }
 
+function asRuntime(stub: unknown): OrcaRuntimeService {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub providing only the runtime collaborators exercised by these invariants.
+  return stub as OrcaRuntimeService
+}
+
+const botRecord = (sessionId: string, conversationName?: string) =>
+  agentSessionConversationView(
+    agentSessionRecordFixture({
+      sessionId,
+      location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
+      ...(conversationName ? { conversationName } : {})
+    })
+  )
+
 function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test proxy wraps each BotItemsStore method in Promise.resolve.
   return new Proxy(
     {},
     {
@@ -79,8 +94,10 @@ function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
         if (prop === 'then') {
           return undefined
         }
-        const fn = (store as unknown as Record<PropertyKey, (...args: unknown[]) => unknown>)[prop]
-        return (...args: unknown[]) => Promise.resolve(fn.apply(store, args))
+        const value = Reflect.get(store, prop)
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Promise.resolve(Reflect.apply(value, store, args))
+          : value
       }
     }
   ) as BotItemsRemote
@@ -165,6 +182,7 @@ function makeFakeHost(
 }
 
 function messagesFor(db: OrchestrationDb, sessionId: OrcaSessionId) {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: matches SQLite messages table columns queried in this test helper.
   return db.db
     .prepare('SELECT * FROM messages WHERE to_handle = ? ORDER BY sequence ASC')
     .all(formatOrcaSessionAddress(sessionId)) as {
@@ -288,22 +306,25 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       createdAt: 1,
       updatedAt: 1
     } as unknown as Automation
-    const updatedAutomations: { id: string; updates: Partial<Automation> }[] = []
+    const updatedBatches: { id: string; updates: Partial<Automation> }[][] = []
     const notified: [string, string][] = []
 
-    const runtime = {
+    const runtime = asRuntime({
       ensureStructuredAgentSessionHost: async () => {},
       bots: { list: () => [bot], setChatSession: vi.fn() },
       getOrchestrationDb: () => db!,
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
       listAutomations: () => [automation],
-      updateAutomation: vi.fn(async (id: string, updates: Partial<Automation>) => {
-        updatedAutomations.push({ id, updates })
-        return { ...automation, ...updates }
+      updateAutomations: vi.fn(async (entries: { id: string; updates: Partial<Automation> }[]) => {
+        updatedBatches.push(entries)
+        return entries.map((entry) => ({
+          id: entry.id,
+          automation: { ...automation, ...entry.updates }
+        }))
       }),
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
-    } as unknown as OrcaRuntimeService
+    })
 
     expect(await deleteOrcaChat(runtime, SIDE)).toEqual({ outcome: 'deleted' })
 
@@ -311,13 +332,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(run.id)!)).toBe(HOME)
     expect(db.getMessageById(report.id)).toMatchObject({ read: 0, delivered_at: null })
 
-    // Item-linked automation without homeIfGone was retargeted to Home Chat.
-    expect(updatedAutomations).toHaveLength(1)
-    expect(updatedAutomations[0]).toMatchObject({
+    // Chat-bound automation without homeIfGone was retargeted to Home Chat in one batch call.
+    expect(updatedBatches).toHaveLength(1)
+    expect(updatedBatches[0]).toHaveLength(1)
+    expect(updatedBatches[0]?.[0]).toMatchObject({
       id: 'auto-watch-1',
       updates: { bot: { botId: bot.id, runsIn: 'chat', resultsTo: 'chat' } }
     })
-    expect(updatedAutomations[0]?.updates.bot?.chat).toBeUndefined()
+    expect(updatedBatches[0]?.[0]?.updates.bot?.chat).toBeUndefined()
 
     // One custody notice arrived in Home Chat naming the deleted side chat, item, worker, and wait.
     const homeMessages = messagesFor(db, HOME)
@@ -403,14 +425,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     })
 
     const notified: [string, string][] = []
-    const runtime = {
+    const runtime = asRuntime({
       ensureStructuredAgentSessionHost: async () => {},
       bots: { list: () => [bot], setChatSession: vi.fn() },
       getOrchestrationDb: () => db!,
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
-    } as unknown as OrcaRuntimeService
+    })
 
     expect(await deleteOrcaChat(runtime, IDLE_SIDE)).toEqual({ outcome: 'deleted' })
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(finishedRun.id)!)).toBe(HOME)
@@ -453,26 +475,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     db = new OrchestrationDb(join(tmpDir, 'orchestration.db'))
     const bot = makeBot(HOME, 'claude')
     const records = new Map<string, ReturnType<typeof agentSessionConversationView>>([
-      [
-        HOME,
-        agentSessionConversationView(
-          agentSessionRecordFixture({
-            sessionId: HOME,
-            location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
-            conversationName: 'Home'
-          })
-        )
-      ],
-      [
-        SIDE,
-        agentSessionConversationView(
-          agentSessionRecordFixture({
-            sessionId: SIDE,
-            location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
-            conversationName: 'Review lane'
-          })
-        )
-      ]
+      [HOME, botRecord(HOME, 'Home')],
+      [SIDE, botRecord(SIDE, 'Review lane')]
     ])
     const clearedFrom = new Map<string, string>()
     const { host } = makeFakeHost(records, { clearedFrom })
@@ -494,7 +498,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     const notified: [string, string][] = []
     let currentBot = bot
-    const runtime = {
+    const runtime = asRuntime({
       bots: {
         list: () => [currentBot],
         setChatSession: async (_id: string, sessionId: string) => {
@@ -510,7 +514,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       retireStructuredAgentSessionTabFromSnapshot: () => {},
       removeCapturedStructuredSessionSavedTabs: () => {},
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
-    } as unknown as OrcaRuntimeService
+    })
 
     // 1. Direct closeStructuredAgentSessionChild on a bot side chat hands over its Run to Home Chat.
     const closed = await closeStructuredAgentSessionChild(SIDE, { runtime })
@@ -530,15 +534,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
           setUserConversationName: async () => {}
         }) as never,
       createChat: async (_b, sessionId) => {
-        records.set(
-          sessionId,
-          agentSessionConversationView(
-            agentSessionRecordFixture({
-              sessionId,
-              location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) }
-            })
-          )
-        )
+        records.set(sessionId, botRecord(sessionId))
       },
       showTab: async () => {},
       closeChat: (sessionId) =>
@@ -568,21 +564,12 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const CLEARED_ROOT = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1205')
     const CLEARED_CHILD = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1206')
     clearedFrom.set(CLEARED_CHILD, CLEARED_ROOT)
-    records.set(
-      CLEARED_CHILD,
-      agentSessionConversationView(
-        agentSessionRecordFixture({
-          sessionId: CLEARED_CHILD,
-          conversationName: 'Cleared lane',
-          location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) }
-        })
-      )
-    )
+    records.set(CLEARED_CHILD, botRecord(CLEARED_CHILD, 'Cleared lane'))
     itemsStore = BotItemsStore.open(join(tmpDir, 'bot-items-direct.sqlite'))
     const createdItem = itemsStore.add(
       {
         title: 'Track cleared lane follow-up',
-        status: 'waiting',
+        status: 'working',
         ownerBotId: bot.id,
         chatId: CLEARED_ROOT,
         source: { kind: 'chat', title: 'Cleared lane' },
@@ -601,28 +588,30 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
         chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
       }
     }))
-    const updatedAutos: { id: string; bot: unknown }[] = []
+    const batchCalls: { id: string; updates: { bot?: unknown } }[][] = []
     Object.assign(runtime, {
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
       listAutomations: () => elevenAutos,
-      updateAutomation: async (id: string, patch: { bot?: unknown }) => {
-        updatedAutos.push({ id, bot: patch.bot })
+      updateAutomations: async (entries: { id: string; updates: { bot?: unknown } }[]) => {
+        batchCalls.push(entries)
+        return entries.map((e) => ({ id: e.id, automation: e }))
       }
     })
     const beforeClearedCount = messagesFor(db, nextHome).length
     const closedCleared = await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })
     expect(closedCleared.stopped).toBe(true)
-    expect(updatedAutos).toHaveLength(11)
-    expect(updatedAutos[10]).toEqual({
+    expect(batchCalls).toHaveLength(1)
+    expect(batchCalls[0]).toHaveLength(11)
+    expect(batchCalls[0]?.[10]).toEqual({
       id: 'auto-cleared-11',
-      bot: { botId: bot.id, runsIn: 'chat' }
+      updates: { bot: { botId: bot.id, runsIn: 'chat' } }
     })
     const afterCleared = messagesFor(db, nextHome)
     expect(afterCleared).toHaveLength(beforeClearedCount + 1)
     expect(afterCleared.at(-1)?.body).toContain(`chat:${CLEARED_ROOT}`)
     expect(afterCleared.at(-1)?.body).toContain('Track cleared lane follow-up')
 
-    // Repeating handover after Runs/waits already moved is idempotent (no duplicate notice).
+    // Repeating handover while unread is idempotent; once Home reads it, a subsequent close notifies again.
     const repeat = await handOverBotChatToHome(runtime, currentBot, {
       sessionIds: [CLEARED_ROOT],
       chatId: CLEARED_ROOT,
@@ -630,6 +619,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     })
     expect(repeat.notified).toBe(false)
     expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 1)
+    db.markAsRead([afterCleared.at(-1)!.id], { kind: 'session', sessionId: nextHome })
+    const afterRead = await handOverBotChatToHome(runtime, currentBot, {
+      sessionIds: [CLEARED_ROOT],
+      chatId: CLEARED_ROOT,
+      reason: 'closed'
+    })
+    expect(afterRead.notified).toBe(true)
+    expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 2)
 
     const suppressed = await withoutBotHandover(bot.id, () =>
       handOverBotChatToHome(runtime, currentBot, {
@@ -648,36 +645,9 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const bot = makeBot(HOME, 'claude')
 
     const records = new Map<string, ReturnType<typeof agentSessionConversationView>>([
-      [
-        HOME,
-        agentSessionConversationView(
-          agentSessionRecordFixture({
-            sessionId: HOME,
-            location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
-            conversationName: 'Home'
-          })
-        )
-      ],
-      [
-        SIDE,
-        agentSessionConversationView(
-          agentSessionRecordFixture({
-            sessionId: SIDE,
-            location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
-            conversationName: 'Deploy lane'
-          })
-        )
-      ],
-      [
-        IDLE_SIDE,
-        agentSessionConversationView(
-          agentSessionRecordFixture({
-            sessionId: IDLE_SIDE,
-            location: { workspaceId: folderWorkspaceKey(HOME_FOLDER_ID) },
-            conversationName: 'Idle lane'
-          })
-        )
-      ]
+      [HOME, botRecord(HOME, 'Home')],
+      [SIDE, botRecord(SIDE, 'Deploy lane')],
+      [IDLE_SIDE, botRecord(IDLE_SIDE, 'Idle lane')]
     ])
     const addedFailure = itemsStore.add(
       {
@@ -693,14 +663,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const item = itemsStore.get(addedFailure.uid)!
 
     const notified: [string, string][] = []
-    const runtime = {
+    const runtime = asRuntime({
       bots: { list: () => [bot], setChatSession: vi.fn() },
       getOrchestrationDb: () => db!,
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
       ensureStructuredAgentSessionHost: async () => {},
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
-    } as unknown as OrcaRuntimeService
+    })
 
     const turnFailure = (
       sessionId: string,
@@ -755,7 +725,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
         usageLimitState: {
           state: 'scheduled',
           turnItemId: 'turn-quota-1',
-          resetsAt: Date.now() + 60_000
+          resetsAt: 1_800_000_060_000
         },
         usageLimitDisposition: 'pending'
       }).host

@@ -90,15 +90,17 @@ function queryActiveDispatches(
     )
     .all(arg, arg, NOTICE_LIMIT)
   return rows.flatMap((row): ActiveDispatchSummary[] => {
-    const r = typeof row === 'object' && row !== null ? (row as Record<string, unknown>) : null
-    if (!r || typeof r.id !== 'string') {
+    if (typeof row !== 'object' || row === null || !('id' in row) || typeof row.id !== 'string') {
       return []
     }
-    const raw =
-      (typeof r.display_name === 'string' && r.display_name.trim()) ||
-      (typeof r.task_title === 'string' && r.task_title.trim()) ||
-      null
-    return [{ id: r.id, title: cleanInlineText(raw, TITLE_MAX) }]
+    const pick = (k: 'display_name' | 'task_title') =>
+      k in row && typeof row[k] === 'string' ? row[k].trim() : ''
+    return [
+      {
+        id: row.id,
+        title: cleanInlineText(pick('display_name') || pick('task_title') || null, TITLE_MAX)
+      }
+    ]
   })
 }
 
@@ -178,19 +180,14 @@ export function formatSideChatWorkLines(input: {
   workers: readonly ActiveDispatchSummary[]
   automations?: readonly { id: string; name: string }[]
 }): string[] {
+  const fmtItem = (i: BotItemRecord) => {
+    const t = cleanInlineText(i.title, TITLE_MAX)
+    return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
+  }
+  const more =
+    input.totalItems > input.items.length ? ` (+${input.totalItems - input.items.length} more)` : ''
   return [
-    ...(input.items.length
-      ? [
-          `Open items: ${input.items
-            .map((i) => {
-              const t = cleanInlineText(i.title, TITLE_MAX)
-              return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
-            })
-            .join(
-              ', '
-            )}${input.totalItems > input.items.length ? ` (+${input.totalItems - input.items.length} more)` : ''}.`
-        ]
-      : []),
+    ...(input.items.length ? [`Open items: ${input.items.map(fmtItem).join(', ')}${more}.`] : []),
     ...(input.workers.length
       ? [
           `Active workers: ${input.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
@@ -224,6 +221,18 @@ export function botSideChatRoot(
     ? null
     : chatRoot
 }
+
+export const hasUnreadSideChatNotice = (
+  db: OrchestrationDb,
+  toHandle: string,
+  payloadField: 'sideChatHandover' | 'sideChatFailure',
+  chatRoot: string
+): boolean =>
+  db.db
+    .prepare(
+      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${payloadField}') = ? LIMIT 1`
+    )
+    .get(toHandle, BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
 export function postSideChatNotice(
   runtime: Pick<OrcaRuntimeService, 'notifyMessageArrived'>,
