@@ -23,9 +23,9 @@ export async function closeReplacedBotChat(
   options: { deferRunHandover?: boolean; targetSessionId?: string } = {}
 ): Promise<Closed> {
   const bot = options.deferRunHandover ? null : botOfSession(runtime.bots, sessionId)
-  const chatTitle = options.deferRunHandover
-    ? null
-    : (readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null)
+  const chatTitle = bot
+    ? (readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null)
+    : null
   const closed = await close(sessionId, { runtime, skipBotHandover: true })
   if (closed.stopped && !options.deferRunHandover) {
     const handover = bot
@@ -66,18 +66,16 @@ export async function handOverReplacedBotChatRuns(
 }
 
 /** Runtime hooks for `botChatSessions` replacement: defer Run handover until the new Home exists. */
-export function runtimeBotChatReplacement(runtime: OrcaRuntimeService) {
-  return {
-    closeChat: (sessionId: string) =>
-      closeReplacedBotChat(runtime, sessionId, undefined, { deferRunHandover: true }),
-    dropUnreadMail: async (bot: Bot, replaced: string | null, nextSessionId?: string) => {
-      if (nextSessionId) {
-        await handOverReplacedBotChatRuns(runtime, bot, replaced, nextSessionId)
-      }
-      await dropReplacedChatMail(runtime, bot.id, replaced)
+export const runtimeBotChatReplacement = (runtime: OrcaRuntimeService) => ({
+  closeChat: (sessionId: string) =>
+    closeReplacedBotChat(runtime, sessionId, undefined, { deferRunHandover: true }),
+  dropUnreadMail: async (bot: Bot, replaced: string | null, nextSessionId?: string) => {
+    if (nextSessionId) {
+      await handOverReplacedBotChatRuns(runtime, bot, replaced, nextSessionId)
     }
+    await dropReplacedChatMail(runtime, bot.id, replaced)
   }
-}
+})
 
 /** `/new` and an agent change alike: nothing reads the replaced Chat's unread mail again. */
 export async function dropReplacedChatMail(

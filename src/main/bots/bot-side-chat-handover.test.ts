@@ -297,7 +297,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       getOrchestrationDb: () => db!,
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
-      showAutomation: (id: string) => (id === automation.id ? automation : undefined),
+      listAutomations: () => [automation],
       updateAutomation: vi.fn(async (id: string, updates: Partial<Automation>) => {
         updatedAutomations.push({ id, updates })
         return { ...automation, ...updates }
@@ -559,11 +559,12 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(sideRun.id)!)).toBe(nextHome)
     const nextHomeMessages = messagesFor(db, nextHome)
     expect(nextHomeMessages).toHaveLength(1)
-    expect(nextHomeMessages[0]?.subject).toContain('Inherited active workers')
+    expect(nextHomeMessages[0]?.subject).toContain('Inherited active work')
     expect(notified.at(-1)).toEqual([formatOrcaSessionAddress(nextHome), 'status'])
 
     // 3. Direct close of a /clear'd side chat resolves its canonical root for open items,
-    //    automation retargeting, and notice labeling; skipBotHandover/withoutBotHandover stay silent.
+    //    retargets all >10 chat-bound automations, stays idempotent on repeat handover,
+    //    and skipBotHandover/withoutBotHandover stay silent.
     const CLEARED_ROOT = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1205')
     const CLEARED_CHILD = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1206')
     clearedFrom.set(CLEARED_CHILD, CLEARED_ROOT)
@@ -585,27 +586,25 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
         ownerBotId: bot.id,
         chatId: CLEARED_ROOT,
         source: { kind: 'chat', title: 'Cleared lane' },
-        links: [{ kind: 'automation', ref: 'auto-cleared-1' }]
+        links: [{ kind: 'automation', ref: 'auto-cleared-11' }]
       },
       { kind: 'bot', botId: bot.id, chatId: CLEARED_ROOT }
     )
     expect(createdItem.uid).toBeTruthy()
+    const elevenAutos = Array.from({ length: 11 }, (_, idx) => ({
+      id: `auto-cleared-${idx + 1}`,
+      name: `Wait #${idx + 1}`,
+      enabled: true,
+      bot: {
+        botId: bot.id,
+        runsIn: 'chat' as const,
+        chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+      }
+    }))
     const updatedAutos: { id: string; bot: unknown }[] = []
     Object.assign(runtime, {
       botItems: { existingStore: async () => asyncItemsRemote(itemsStore!) },
-      showAutomation: (id: string) =>
-        id === 'auto-cleared-1'
-          ? {
-              id,
-              name: 'Wait on cleared lane',
-              enabled: true,
-              bot: {
-                botId: bot.id,
-                runsIn: 'chat' as const,
-                chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
-              }
-            }
-          : null,
+      listAutomations: () => elevenAutos,
       updateAutomation: async (id: string, patch: { bot?: unknown }) => {
         updatedAutos.push({ id, bot: patch.bot })
       }
@@ -613,11 +612,24 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const beforeClearedCount = messagesFor(db, nextHome).length
     const closedCleared = await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })
     expect(closedCleared.stopped).toBe(true)
-    expect(updatedAutos).toEqual([{ id: 'auto-cleared-1', bot: { botId: bot.id, runsIn: 'chat' } }])
+    expect(updatedAutos).toHaveLength(11)
+    expect(updatedAutos[10]).toEqual({
+      id: 'auto-cleared-11',
+      bot: { botId: bot.id, runsIn: 'chat' }
+    })
     const afterCleared = messagesFor(db, nextHome)
     expect(afterCleared).toHaveLength(beforeClearedCount + 1)
     expect(afterCleared.at(-1)?.body).toContain(`chat:${CLEARED_ROOT}`)
     expect(afterCleared.at(-1)?.body).toContain('Track cleared lane follow-up')
+
+    // Repeating handover after Runs/waits already moved is idempotent (no duplicate notice).
+    const repeat = await handOverBotChatToHome(runtime, currentBot, {
+      sessionIds: [CLEARED_ROOT],
+      chatId: CLEARED_ROOT,
+      reason: 'deleted'
+    })
+    expect(repeat.notified).toBe(false)
+    expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 1)
 
     const suppressed = await withoutBotHandover(bot.id, () =>
       handOverBotChatToHome(runtime, currentBot, {
@@ -826,5 +838,26 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     )
     expect(messagesFor(db, HOME)).toHaveLength(2)
     expect(messagesFor(db, HOME)[1]?.body).toContain('Usage limit reached (auto-continue off)')
+
+    // 8. A side chat holding only an active paired-server worker (remote_dispatches) still alerts.
+    const remoteRun = db.createRun({
+      objective: 'paired worker',
+      coordinatorHandle: null,
+      coordinatorPaneKey: null,
+      coordinatorOrcaSessionId: IDLE_SIDE
+    })
+    const remoteTask = db.createTask({ runId: remoteRun.id, spec: 'remote task' })
+    db.db
+      .prepare(
+        `INSERT INTO remote_dispatches (dispatch_id, conversation_id, run_id, environment_id, task_id, status, creator_orca_session_id)
+         VALUES (?, ?, ?, ?, ?, 'dispatched', ?)`
+      )
+      .run('ctx_remote_1', 'conv_remote_1', remoteRun.id, 'env_paired_1', remoteTask.id, IDLE_SIDE)
+    await settleBotRequestFailure(
+      runtime,
+      turnFailure(IDLE_SIDE, 'turn-remote-1', 'providerError', 'Remote coordinator crashed')
+    )
+    expect(messagesFor(db, HOME)).toHaveLength(3)
+    expect(messagesFor(db, HOME)[2]?.body).toContain('dispatch:ctx_remote_1')
   })
 })

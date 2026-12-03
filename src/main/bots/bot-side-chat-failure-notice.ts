@@ -28,21 +28,16 @@ import {
 
 const REASON_MAX_CHARS = 500
 
-function hasUnreadSideChatFailureNotice(
+const hasUnreadSideChatFailureNotice = (
   db: OrchestrationDb,
   toHandle: string,
   chatRoot: string
-): boolean {
-  return (
-    db.db
-      .prepare(
-        `SELECT 1 FROM messages
-         WHERE to_handle = ? AND from_handle = ? AND read = 0
-           AND json_valid(payload) AND json_extract(payload, '$.sideChatFailure') = ? LIMIT 1`
-      )
-      .get(toHandle, BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
-  )
-}
+): boolean =>
+  db.db
+    .prepare(
+      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.sideChatFailure') = ? LIMIT 1`
+    )
+    .get(toHandle, BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
 export async function notifySideChatTurnFailure(
   runtime: OrcaRuntimeService,
@@ -66,10 +61,12 @@ export async function notifySideChatTurnFailure(
     }
     // Usage-limit holds waiting for account room or an unknown reset still auto-continue even when
     // readUsageLimitContinue returns undefined; check disposition so quota waits stay silent.
-    if (detail.error?.kind === 'usageLimitReached' && failure.kind === 'turn') {
-      if ((await readChatWorkerUsageLimit(failure.sessionId, failure.id))?.continues) {
-        return false
-      }
+    if (
+      detail.error?.kind === 'usageLimitReached' &&
+      failure.kind === 'turn' &&
+      (await readChatWorkerUsageLimit(failure.sessionId, failure.id))?.continues
+    ) {
+      return false
     }
     const db = runtime.getOrchestrationDb()
     const fromIds = collectCandidateOrcaIds([failure.sessionId], chatRoot)
@@ -90,13 +87,8 @@ export async function notifySideChatTurnFailure(
       return false
     }
     const title = (record ?? store?.getRecord(chatRoot))?.conversationName ?? null
-    const subject = `Side chat ${sideChatSubjectName(chatRoot, title)} failed a turn`
     const reasonText = cleanInlineText(detail.reason, REASON_MAX_CHARS)
-    const workLines = formatSideChatWorkLines({
-      items: work.items,
-      totalItems: work.totalItems,
-      workers: work.workers
-    })
+    const workLines = formatSideChatWorkLines(work)
     if (work.hasActiveRuns && work.workers.length === 0) {
       workLines.push('This side chat still holds active Run mail or pending worker questions.')
     }
@@ -104,7 +96,7 @@ export async function notifySideChatTurnFailure(
       id: noticeId,
       target: home,
       type: 'escalation',
-      subject,
+      subject: `Side chat ${sideChatSubjectName(chatRoot, title)} failed a turn`,
       body: [
         `Side chat ${sideChatLabel(chatRoot, title)} failed a turn while holding active work and did not auto-recover.`,
         ...(reasonText ? [`Error: ${reasonText}`] : []),

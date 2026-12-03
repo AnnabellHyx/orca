@@ -1,7 +1,7 @@
 // Shared active-work reads and notice helpers for bot side-chat handover and failure alerts.
 import { createHash } from 'node:crypto'
 import type { Bot } from '../../shared/bot-types'
-import { BOT_ITEM_OPEN_STATUSES, type BotItemStatus } from '../../shared/bots/bot-items'
+import type { BotItemStatus } from '../../shared/bots/bot-items'
 import { BOT_SIDE_CHAT_NOTICE_SENDER } from '../../shared/bots/bot-side-chat-notice-sender'
 import {
   formatOrcaSessionAddress,
@@ -20,13 +20,14 @@ const itemStatusLabel = (status: BotItemStatus): string =>
   status === 'working' ? 'in progress' : status.replace('_', ' ')
 
 export type ActiveDispatchSummary = { id: string; title: string | null }
-export type SideChatActiveWork = {
+export type SideChatRunWork = {
   runIds: string[]
   workers: ActiveDispatchSummary[]
   hasActiveRuns: boolean
+}
+export type SideChatActiveWork = SideChatRunWork & {
   items: BotItemRecord[]
   totalItems: number
-  automationIds: string[]
 }
 
 export const shortNoticeHash = (parts: readonly unknown[]): string =>
@@ -74,14 +75,20 @@ function queryActiveDispatches(
   if (values.length === 0) {
     return []
   }
+  const arg = JSON.stringify(values)
   const rows = db.db
     .prepare(
-      `SELECT d.id, t.display_name, t.task_title FROM dispatch_contexts d
+      `SELECT d.id AS id, t.display_name, t.task_title FROM dispatch_contexts d
        LEFT JOIN tasks t ON t.id = d.task_id AND t.run_id = d.run_id
        WHERE d.${column} IN (SELECT value FROM json_each(?)) AND d.status IN ('pending', 'dispatched')
-       ORDER BY d.rowid DESC LIMIT ?`
+       UNION ALL
+       SELECT rd.dispatch_id AS id, t.display_name, t.task_title FROM remote_dispatches rd
+       LEFT JOIN tasks t ON t.id = rd.task_id AND t.run_id = rd.run_id
+       WHERE rd.${column} IN (SELECT value FROM json_each(?))
+         AND rd.status IN ('pending', 'dispatched') AND rd.task_settled_here = 0
+       LIMIT ?`
     )
-    .all(JSON.stringify(values), NOTICE_LIMIT)
+    .all(arg, arg, NOTICE_LIMIT)
   return rows.flatMap((row): ActiveDispatchSummary[] => {
     const r = typeof row === 'object' && row !== null ? (row as Record<string, unknown>) : null
     if (!r || typeof r.id !== 'string') {
@@ -102,22 +109,48 @@ function hasPendingRunActivity(db: OrchestrationDb, runIds: readonly string[]): 
   const hasUnread =
     db.db
       .prepare(
-        `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?))
-         AND read = 0 AND delivery_contract = 'current_delivery' LIMIT 1`
+        `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?)) AND read = 0 AND delivery_contract = 'current_delivery' LIMIT 1`
       )
       .get(JSON.stringify(runIds.map((id) => `run:${id}`))) !== undefined
   return (
     hasUnread ||
     db.db
       .prepare(
-        `SELECT 1 FROM question_threads
-         WHERE run_id IN (SELECT value FROM json_each(?)) AND status = 'pending' LIMIT 1`
+        `SELECT 1 FROM question_threads WHERE run_id IN (SELECT value FROM json_each(?)) AND status = 'pending' LIMIT 1`
       )
       .get(JSON.stringify(runIds)) !== undefined
   )
 }
 
-/** Reads Runs, active workers, and open items owned by a side chat in one bounded pass. */
+/** Synchronously reads Runs and active local/remote workers bound to a side chat. */
+export function readSideChatRuns(
+  db: OrchestrationDb,
+  fromIds: readonly OrcaSessionId[],
+  includeCreatedDispatches = false
+): SideChatRunWork {
+  const runIds = [
+    ...new Set(
+      fromIds.flatMap((orcaSessionId) =>
+        db
+          .runsBoundToCoordinator({ orcaSessionId, paneKey: null, terminalHandle: null })
+          .map((r) => r.id)
+      )
+    )
+  ]
+  const workersById = new Map<string, ActiveDispatchSummary>()
+  for (const w of [
+    ...queryActiveDispatches(db, 'run_id', runIds),
+    ...(includeCreatedDispatches
+      ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds)
+      : [])
+  ]) {
+    workersById.set(w.id, workersById.get(w.id) ?? w)
+  }
+  const workers = [...workersById.values()].slice(0, NOTICE_LIMIT)
+  return { runIds, workers, hasActiveRuns: workers.length > 0 || hasPendingRunActivity(db, runIds) }
+}
+
+/** Reads Runs, active workers, and open items owned by a side chat without scanning closed history. */
 export async function readSideChatActiveWork(
   runtime: Pick<OrcaRuntimeService, 'botItems'>,
   db: OrchestrationDb,
@@ -126,69 +159,17 @@ export async function readSideChatActiveWork(
   chatId: string,
   options: { includeItems: boolean; includeCreatedDispatches?: boolean }
 ): Promise<SideChatActiveWork> {
-  const runIdSet = new Set<string>()
-  for (const orcaSessionId of fromIds) {
-    for (const run of db.runsBoundToCoordinator({
-      orcaSessionId,
-      paneKey: null,
-      terminalHandle: null
-    })) {
-      runIdSet.add(run.id)
-    }
-  }
-  const runIds = [...runIdSet]
-  const workersById = new Map<string, ActiveDispatchSummary>()
-  for (const worker of [
-    ...queryActiveDispatches(db, 'run_id', runIds),
-    ...(options.includeCreatedDispatches
-      ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds)
-      : [])
-  ]) {
-    if (!workersById.has(worker.id)) {
-      workersById.set(worker.id, worker)
-    }
-  }
-  const workers = [...workersById.values()].slice(0, NOTICE_LIMIT)
-  const hasActiveRuns = workers.length > 0 || hasPendingRunActivity(db, runIds)
+  const runs = readSideChatRuns(db, fromIds, options.includeCreatedDispatches)
   if (!options.includeItems) {
-    return { runIds, workers, hasActiveRuns, items: [], totalItems: 0, automationIds: [] }
+    return { ...runs, items: [], totalItems: 0 }
   }
-  const itemChatIds = [...new Set([...fromIds, chatId])]
   const store = await runtime.botItems?.existingStore?.().catch(() => null)
   const listed = store
     ? await store
-        .list({
-          botId,
-          statuses: BOT_ITEM_OPEN_STATUSES,
-          chatIds: itemChatIds,
-          limit: NOTICE_LIMIT
-        })
+        .openInChats(botId, [...new Set([...fromIds, chatId])], NOTICE_LIMIT)
         .catch(() => null)
     : null
-  if (!listed || listed.items.length === 0) {
-    return { runIds, workers, hasActiveRuns, items: [], totalItems: 0, automationIds: [] }
-  }
-  const totalItems = Math.max(
-    listed.items.length,
-    BOT_ITEM_OPEN_STATUSES.reduce((sum, status) => sum + (listed.counts[status] ?? 0), 0)
-  )
-  const automationIds = new Set<string>()
-  const views = await store!.viewRows(listed.items.map((item) => item.uid)).catch(() => null)
-  for (const links of Object.values(views?.links ?? {})) {
-    for (const link of links) {
-      if (link.kind === 'automation') {
-        automationIds.add(link.ref)
-      }
-    }
-  }
-  return {
-    runIds,
-    workers,
-    hasActiveRuns,
-    items: listed.items,
-    totalItems,
-    automationIds: [...automationIds]
-  }
+  return { ...runs, items: listed?.items ?? [], totalItems: listed?.total ?? 0 }
 }
 
 export function formatSideChatWorkLines(input: {
@@ -197,31 +178,30 @@ export function formatSideChatWorkLines(input: {
   workers: readonly ActiveDispatchSummary[]
   automations?: readonly { id: string; name: string }[]
 }): string[] {
-  const lines: string[] = []
-  if (input.items.length > 0) {
-    const more =
-      input.totalItems > input.items.length
-        ? ` (+${input.totalItems - input.items.length} more)`
-        : ''
-    const summary = input.items
-      .map((i) => {
-        const t = cleanInlineText(i.title, TITLE_MAX)
-        return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
-      })
-      .join(', ')
-    lines.push(`Open items: ${summary}${more}.`)
-  }
-  if (input.workers.length > 0) {
-    lines.push(
-      `Active workers: ${input.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
-    )
-  }
-  if (input.automations?.length) {
-    lines.push(
-      `Active waits/automations routed here: ${input.automations.map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`).join(', ')}.`
-    )
-  }
-  return lines
+  return [
+    ...(input.items.length
+      ? [
+          `Open items: ${input.items
+            .map((i) => {
+              const t = cleanInlineText(i.title, TITLE_MAX)
+              return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
+            })
+            .join(
+              ', '
+            )}${input.totalItems > input.items.length ? ` (+${input.totalItems - input.items.length} more)` : ''}.`
+        ]
+      : []),
+    ...(input.workers.length
+      ? [
+          `Active workers: ${input.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
+        ]
+      : []),
+    ...(input.automations?.length
+      ? [
+          `Active waits/automations routed here: ${input.automations.map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`).join(', ')}.`
+        ]
+      : [])
+  ]
 }
 
 /** Returns the side chat's canonical root if `sessionId` is a non-Home, non-background bot chat. */
@@ -239,19 +219,16 @@ export function botSideChatRoot(
     bot.chatSessionId && isOrcaSessionId(bot.chatSessionId)
       ? canonicalOrcaSessionId(bot.chatSessionId)
       : null
-  if (
-    (homeRoot !== null && chatRoot === homeRoot) ||
+  return (homeRoot !== null && chatRoot === homeRoot) ||
     (lookAround && isBotBackgroundRun(lookAround, record ?? { sessionId }))
-  ) {
-    return null
-  }
-  return chatRoot
+    ? null
+    : chatRoot
 }
 
 export function postSideChatNotice(
   runtime: Pick<OrcaRuntimeService, 'notifyMessageArrived'>,
   db: OrchestrationDb,
-  notice: {
+  n: {
     id: string
     target: OrcaSessionId
     type: 'status' | 'escalation'
@@ -260,29 +237,25 @@ export function postSideChatNotice(
     payload: Record<string, unknown>
   }
 ): void {
-  const to = formatOrcaSessionAddress(notice.target)
+  const to = formatOrcaSessionAddress(n.target)
   db.insertMessage({
-    id: notice.id,
+    id: n.id,
     from: BOT_SIDE_CHAT_NOTICE_SENDER,
     to,
-    type: notice.type,
-    priority: notice.type === 'escalation' ? 'high' : 'normal',
-    subject: notice.subject,
-    body: notice.body,
-    payload: JSON.stringify(notice.payload),
+    type: n.type,
+    priority: n.type === 'escalation' ? 'high' : 'normal',
+    subject: n.subject,
+    body: n.body,
+    payload: JSON.stringify(n.payload),
     orcaAuthored: 'side-chat-notice'
   })
-  runtime.notifyMessageArrived?.(to, notice.type)
+  runtime.notifyMessageArrived?.(to, n.type)
 }
 
 export async function resolveBotHomeNoticeTarget(
   runtime: OrcaRuntimeService,
-  bot: Bot,
-  explicitTarget?: string
+  bot: Bot
 ): Promise<OrcaSessionId | null> {
-  if (explicitTarget !== undefined) {
-    return isOrcaSessionId(explicitTarget) ? canonicalOrcaSessionId(explicitTarget) : null
-  }
   const { botHomeMailSession } = await import('./bot-mail-chat')
   const home = await botHomeMailSession(runtime, bot)
   return isOrcaSessionId(home) ? canonicalOrcaSessionId(home) : null

@@ -104,8 +104,9 @@ export function botChatSessions(deps: BotChatDependencies) {
     await deps.createChat(bot, sessionId)
     // Saved before anything else can fail, so the bot never loses a Chat it made.
     await deps.bots.setChatSession(bot.id, sessionId)
-    await carryQueuedMessages(host, bot.chatSessionId, sessionId)
+    // Hand over Runs before async queue carry so a restart during carry cannot strand old Home Runs.
     await deps.dropUnreadMail(bot, bot.chatSessionId, sessionId)
+    await carryQueuedMessages(host, bot.chatSessionId, sessionId)
     await nameNewHome(host, { ...bot, chatSessionId: sessionId }, bot.chatSessionId)
     return sessionId
   }

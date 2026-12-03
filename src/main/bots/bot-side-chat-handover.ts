@@ -1,9 +1,14 @@
 // Side-chat close/delete/replace handover to Home Chat: reuses handOverCoordinatorChatRuns and
 // orchestration mail so active Runs, open items, and linked waits keep custody.
+import type { Automation } from '../../shared/types'
 import type { Bot } from '../../shared/bot-types'
-import type { OrcaSessionId } from '../../shared/agent-session/identity/orca-session-address'
+import {
+  isOrcaSessionId,
+  type OrcaSessionId
+} from '../../shared/agent-session/identity/orca-session-address'
 import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
+import { canonicalOrcaSessionId } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
 import { handOverCoordinatorChatRuns } from '../runtime/orchestration/db/runs/run-coordinator-handover'
 import { botOfSession } from './bot-session-tabs'
 import {
@@ -12,6 +17,7 @@ import {
   formatSideChatWorkLines,
   postSideChatNotice,
   readSideChatActiveWork,
+  readSideChatRuns,
   resolveBotHomeNoticeTarget,
   resolveChatRoot,
   shortNoticeHash,
@@ -80,42 +86,38 @@ export function prepareClosingBotSideChatHandover(
     })
 }
 
-async function handOverItemLinkedAutomations(
+function findChatBoundAutomations(
   runtime: OrcaRuntimeService,
   botId: string,
-  fromIds: readonly string[],
-  automationIds: readonly string[]
+  matchIds: ReadonlySet<string>
+): Automation[] {
+  return typeof runtime.listAutomations !== 'function'
+    ? []
+    : runtime
+        .listAutomations()
+        .filter(
+          (a) =>
+            a.enabled &&
+            a.bot?.botId === botId &&
+            a.bot.runsIn === 'chat' &&
+            Boolean(a.bot.chat?.sessionId) &&
+            matchIds.has(a.bot.chat!.sessionId)
+        )
+}
+
+async function retargetChatBoundAutomations(
+  runtime: OrcaRuntimeService,
+  automations: readonly Automation[]
 ): Promise<{ id: string; name: string }[]> {
-  if (automationIds.length === 0 || typeof runtime.showAutomation !== 'function') {
-    return []
-  }
-  const matchIds = new Set(fromIds)
-  const active: { id: string; name: string }[] = []
-  for (const id of automationIds) {
-    let automation
-    try {
-      automation = runtime.showAutomation(id)
-    } catch {
-      continue
-    }
-    if (
-      !automation?.enabled ||
-      automation.bot?.botId !== botId ||
-      automation.bot.runsIn !== 'chat' ||
-      !automation.bot.chat?.sessionId ||
-      !matchIds.has(automation.bot.chat.sessionId)
-    ) {
-      continue
-    }
-    if (!automation.bot.chat.homeIfGone && typeof runtime.updateAutomation === 'function') {
-      const { chat: _drop, ...nextBot } = automation.bot
-      await runtime.updateAutomation(automation.id, { bot: nextBot }).catch((error: unknown) => {
-        console.warn('[bots] could not retarget side-chat automation to Home Chat', id, error)
+  for (const a of automations) {
+    if (a.bot?.chat && !a.bot.chat.homeIfGone && typeof runtime.updateAutomation === 'function') {
+      const { chat: _drop, ...nextBot } = a.bot
+      await runtime.updateAutomation(a.id, { bot: nextBot }).catch((error: unknown) => {
+        console.warn('[bots] could not retarget side-chat automation to Home Chat', a.id, error)
       })
     }
-    active.push({ id: automation.id, name: automation.name })
   }
-  return active
+  return automations.map(({ id, name }) => ({ id, name }))
 }
 
 export async function handOverBotChatToHome(
@@ -134,53 +136,62 @@ export async function handOverBotChatToHome(
       return EMPTY
     }
     const db = runtime.getOrchestrationDb()
-    const work = await readSideChatActiveWork(runtime, db, bot.id, fromIds, chatId, {
-      includeItems: input.reason !== 'replaced'
-    })
-    // Skip resolving or lazily opening Home Chat when the closed chat owns no Runs or open items.
-    if (work.runIds.length === 0 && work.items.length === 0) {
+    const matchedAutomations = findChatBoundAutomations(
+      runtime,
+      bot.id,
+      new Set<string>([...fromIds, chatId])
+    )
+    const explicitTarget =
+      input.targetSessionId !== undefined && isOrcaSessionId(input.targetSessionId)
+        ? canonicalOrcaSessionId(input.targetSessionId)
+        : null
+    const moveRunsTo = (to: OrcaSessionId) =>
+      fromIds.reduce(
+        (moved, from) => (from !== to && handOverCoordinatorChatRuns(db, from, to)) || moved,
+        false
+      )
+    // Read and transfer explicit-target replacement Runs synchronously before any await.
+    const replacedSync = Boolean(explicitTarget && input.reason === 'replaced')
+    const syncRuns = replacedSync ? readSideChatRuns(db, fromIds) : null
+    const handedOverSync = replacedSync && explicitTarget ? moveRunsTo(explicitTarget) : false
+    const work = syncRuns
+      ? { ...syncRuns, items: [], totalItems: 0 }
+      : await readSideChatActiveWork(runtime, db, bot.id, fromIds, chatId, {
+          includeItems: input.reason !== 'replaced'
+        })
+    if (work.runIds.length === 0 && work.items.length === 0 && matchedAutomations.length === 0) {
       return EMPTY
     }
-    const target = await resolveBotHomeNoticeTarget(runtime, bot, input.targetSessionId)
+    const target =
+      input.targetSessionId !== undefined
+        ? explicitTarget
+        : await resolveBotHomeNoticeTarget(runtime, bot)
     if (!target) {
       return EMPTY
     }
     if (input.reason !== 'replaced' && resolveChatRoot(target) === resolveChatRoot(chatId)) {
       return { handedOver: false, targetSessionId: target, notified: false }
     }
-    let handedOver = false
-    for (const from of fromIds) {
-      if (from !== target && handOverCoordinatorChatRuns(db, from, target)) {
-        handedOver = true
-      }
+    const handedOver = replacedSync ? handedOverSync : moveRunsTo(target)
+    const activeAutomations = await retargetChatBoundAutomations(runtime, matchedAutomations)
+    if (!work.hasActiveRuns && work.items.length === 0 && activeAutomations.length === 0) {
+      return { handedOver, targetSessionId: target, notified: false }
     }
-    const activeAutomations =
-      input.reason === 'replaced'
-        ? []
-        : await handOverItemLinkedAutomations(
-            runtime,
-            bot.id,
-            [...fromIds, chatId],
-            work.automationIds
-          )
-    if (!work.hasActiveRuns && work.items.length === 0) {
+    // Key on (bot, chat, target) so repeated close/delete attempts never emit duplicate custody notices.
+    const noticeId = `msg_sidehandover_${shortNoticeHash([bot.id, chatId, target])}`
+    if (db.getMessageById(noticeId)) {
       return { handedOver, targetSessionId: target, notified: false }
     }
     const sortedRunIds = [...work.runIds].sort()
     const sortedItemNumbers = work.items.map((item) => item.number).sort((a, b) => a - b)
-    const noticeId = `msg_sidehandover_${shortNoticeHash([bot.id, chatId, input.reason, target, sortedRunIds, sortedItemNumbers])}`
-    if (db.getMessageById(noticeId)) {
-      return { handedOver, targetSessionId: target, notified: false }
-    }
-    const subject =
-      input.reason === 'replaced'
-        ? 'Inherited active workers from replaced Home Chat'
-        : `Side chat ${sideChatSubjectName(chatId, input.chatTitle)} ${input.reason === 'deleted' ? 'was deleted' : 'closed'}`
     const label = sideChatLabel(chatId, input.chatTitle)
-    const lead =
-      input.reason === 'replaced'
-        ? `Your previous Home Chat (${label}) was replaced. Its active orchestration Runs were handed over here, so running workers will report and ask here.`
-        : `Side chat ${label} was ${input.reason}. Orca handed its custody over to Home Chat, so worker reports, item mail, and linked waits now route here.`
+    const isReplaced = input.reason === 'replaced'
+    const subject = isReplaced
+      ? 'Inherited active work from replaced Home Chat'
+      : `Side chat ${sideChatSubjectName(chatId, input.chatTitle)} ${input.reason === 'deleted' ? 'was deleted' : 'closed'}`
+    const lead = isReplaced
+      ? `Your previous Home Chat (${label}) was replaced. Its active orchestration Runs and chat-bound waits were handed over here.`
+      : `Side chat ${label} was ${input.reason}. Orca handed its custody over to Home Chat, so worker reports, item mail, and linked waits now route here.`
     const workLines = formatSideChatWorkLines({
       items: work.items,
       totalItems: work.totalItems,
@@ -203,9 +214,9 @@ export async function handOverBotChatToHome(
         botId: bot.id,
         reason: input.reason,
         runIds: sortedRunIds,
-        dispatchIds: work.workers.map((worker) => worker.id),
+        dispatchIds: work.workers.map((w) => w.id),
         itemNumbers: sortedItemNumbers,
-        automationIds: activeAutomations.map((automation) => automation.id)
+        automationIds: activeAutomations.map((a) => a.id)
       }
     })
     return { handedOver, targetSessionId: target, notified: true }
