@@ -12,6 +12,11 @@ import {
 } from '../../markdown/chat-markdown-pipeline'
 import { NATIVE_CHAT_FIND_SEGMENT_BREAK } from './native-chat-find-match-count'
 import { boundUnclosedHtmlComments } from '../../markdown/markdown-html-comment-guard'
+import {
+  maskMarkdownLiteralRanges,
+  scanMarkdownLiteralRanges
+} from '../../markdown/markdown-render-bounds'
+import { restoreMarkdownLiteralText } from '../../markdown/restore-markdown-literal-text'
 
 const MATH_CLASS_NAMES = new Set(['language-math', 'math-inline', 'math-display'])
 
@@ -69,8 +74,15 @@ function collect(node: Nodes, out: string[], inCode: boolean): void {
 /** The text runs a message's markdown draws, one parse through the transcript's own pipeline. */
 export function nativeChatFindText(markdown: string): string {
   processor ??= createProcessor()
-  const source = boundUnclosedHtmlComments(markdown)
+  const ranges = scanMarkdownLiteralRanges(markdown)
+  const source = ranges.length
+    ? maskMarkdownLiteralRanges(markdown, ranges)
+    : boundUnclosedHtmlComments(markdown)
+  const tree = processor.parse(source)
+  if (ranges.length) {
+    restoreMarkdownLiteralText(tree, { source: markdown, ranges })
+  }
   const segments: string[] = []
-  collect(processor.runSync(processor.parse(source), source), segments, false)
+  collect(processor.runSync(tree, source), segments, false)
   return segments.join(NATIVE_CHAT_FIND_SEGMENT_BREAK)
 }

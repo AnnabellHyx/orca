@@ -44,7 +44,7 @@ import { nativeChatImageLabelCopy } from '@/components/native-chat/media/images/
 import {
   NATIVE_CHAT_UNKERNED_CSS,
   nativeChatTextHasUnkernedRun
-} from '@/components/native-chat/composer/editor/native-chat-unkerned-runs'
+} from '@/components/native-chat/native-chat-unkerned-runs'
 
 /** The visible caption under the text; the default waiting hold needs none. */
 export function queuedMessageCardCaption(

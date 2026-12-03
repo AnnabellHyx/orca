@@ -2,9 +2,14 @@ import React from 'react'
 import Markdown from 'react-markdown'
 import { unified, type Processor } from 'unified'
 import remarkParse from 'remark-parse'
+import {
+  maskMarkdownLiteralRanges,
+  scanMarkdownLiteralRanges
+} from '../../../../shared/markdown/markdown-render-bounds'
 import type { CommentMarkdownExtension } from './CommentMarkdown'
 import { useChatMathRendering } from './chat-markdown-math-rendering'
 import { rehypeWordFade } from './comment-markdown-word-fade'
+import { remarkMarkdownLiteralRanges } from './remark-markdown-literal-ranges'
 import {
   CommentMarkdownClosingFenceContext,
   createClosingFenceCheck
@@ -99,8 +104,12 @@ export const MemoizedMarkdown = React.memo(function DeferredMarkdown({
     [props.rehypePlugins, math, renderMath, fadeFrom, fadeHoldFrom, fadeHoldTo, fadeBase]
   )
   const parsedPlugins = React.useMemo<RemarkPlugins>(() => {
+    const plugins = props.remarkPlugins ?? []
+    const withLiterals: RemarkPlugins = block?.literal
+      ? [[remarkMarkdownLiteralRanges, block.literal], ...plugins]
+      : plugins
     if (!block?.tree) {
-      return props.remarkPlugins ?? []
+      return withLiterals
     }
     const tree = block.tree
     const source = markdownBlockContent(block)
@@ -112,7 +121,7 @@ export const MemoizedMarkdown = React.memo(function DeferredMarkdown({
       }
       this.parser = (value, file) => (value === source ? structuredClone(tree) : parse(value, file))
     }
-    return [...(props.remarkPlugins ?? []), reuseParsedBlock]
+    return [...withLiterals, reuseParsedBlock]
   }, [block, props.remarkPlugins])
   const drawn = props.children ?? ''
   const checkClosingFence = React.useMemo(
@@ -143,6 +152,15 @@ export function useMarkdownBlocks(
   rendersAsText?: HtmlRendersAsText
 ): readonly MarkdownBlock[] {
   const parser = React.useMemo(() => unified().use(remarkParse).use(plugins), [plugins])
+  const whole = React.useMemo<MarkdownBlock>(() => {
+    const ranges = scanMarkdownLiteralRanges(content)
+    return {
+      start: 0,
+      line: 1,
+      text: maskMarkdownLiteralRanges(content, ranges),
+      ...(ranges.length ? { literal: { source: content, ranges } } : {})
+    }
+  }, [content])
   const [state, setState] = React.useState<{
     parser: typeof parser
     rendersAsText?: HtmlRendersAsText
@@ -160,20 +178,21 @@ export function useMarkdownBlocks(
   }
   const previous = kept?.split ?? null
   if (!growing && kept === null) {
-    return [{ start: 0, line: 1, text: content }]
+    return [whole]
   }
-  if (previous?.source === content) {
+  if (previous && (previous.authoredSource ?? previous.source) === content) {
     return previous.blocks
   }
   const markers = extension?.extraFlowSyntaxMarkers
   const knownGrammar = !extension?.remarkPlugins.length || markers !== undefined
   const next = splitMarkdownTopLevelBlocks(
-    content,
+    whole.text,
     previous,
     math,
     knownGrammar ? (source) => parser.parse(source) : undefined,
     (tail) => !content.includes('\uFEFF') && !markers?.some((marker) => tail.includes(marker)),
-    rendersAsText
+    rendersAsText,
+    whole.literal
   )
   setState({ parser, rendersAsText, split: next })
   return next.blocks

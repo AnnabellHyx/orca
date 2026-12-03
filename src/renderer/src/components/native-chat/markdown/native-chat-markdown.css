@@ -72,6 +72,10 @@
   font-size: inherit;
 }
 
+.native-chat-markdown .markdown-literal-text {
+  display: block;
+}
+
 [data-native-chat-message-tone='faint']
   .native-chat-markdown
   :is(h1, h2, h3, h4, h5, h6, [role='heading'], strong, a, code, pre) {
@@ -91,7 +95,7 @@
     }
   }
 
-  .native-chat-markdown[data-word-fade] :is(a, :not(pre) > code),
+  .native-chat-markdown[data-word-fade] :is(a, :not(pre) > code, .markdown-literal-text),
   .native-chat-markdown[data-block-fade] > :is(pre, div, table, hr) {
     transition: opacity 300ms ease-out;
 

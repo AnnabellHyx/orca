@@ -8,7 +8,7 @@ import {
   isLowSurrogate,
   nativeChatBreaksUnkernedRun,
   nativeChatUnkernedRuns
-} from './native-chat-unkerned-runs'
+} from '../../native-chat-unkerned-runs'
 
 type Range = [number, number]
 type UnkernedState = { set: DecorationSet; pending: Range | null }

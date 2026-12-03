@@ -38,6 +38,7 @@ import {
   unknownHtmlAsTextRemarkPlugins
 } from '../../../../shared/markdown/chat-markdown-pipeline'
 import { CommentMarkdownWords } from './CommentMarkdownWords'
+import { withMarkdownLiteralText } from './comment-markdown-literal-text'
 import {
   MemoizedMarkdown,
   useMarkdownBlocks,
@@ -228,6 +229,10 @@ const CommentMarkdown = React.memo(
       setHadWordFade(true)
     }
     const blockComponents = hadWordFade || fadeFrom !== undefined ? fadingComponents : components
+    const literalComponents = React.useMemo(
+      () => ({ ...blockComponents, span: withMarkdownLiteralText(blockComponents.span) }),
+      [blockComponents]
+    )
 
     return (
       <GitHubBodyImageUrlsContext.Provider value={bodyImageUrls}>
@@ -261,10 +266,25 @@ const CommentMarkdown = React.memo(
                     ? Math.min(block.text.length, Math.max(0, fadeFrom - block.start))
                     : undefined
                 const authored = markdownBlockContent(block)
+                let drawn = authored
+                if (growing && index === blocks.length - 1 && !block.literalMath) {
+                  const repaired = remend(authored, {
+                    linkMode: 'text-only',
+                    ...(math ? { katex: false, inlineKatex: false } : {})
+                  })
+                  const literalEnd = block.literal?.ranges.at(-1)?.[1]
+                  // A streaming repair can only change text after the last offset we restore.
+                  if (
+                    literalEnd === undefined ||
+                    repaired.startsWith(authored.slice(0, literalEnd))
+                  ) {
+                    drawn = repaired
+                  }
+                }
                 return (
                   <CommentMarkdownBlockLineContext.Provider key={block.start} value={block.line}>
                     <MemoizedMarkdown
-                      block={block.tree ? block : undefined}
+                      block={block.tree || block.literal ? block : undefined}
                       remarkPlugins={activeRemarkPlugins}
                       rehypePlugins={activeRehypePlugins}
                       math={math}
@@ -278,19 +298,14 @@ const CommentMarkdown = React.memo(
                             fadeHoldTo: fadeHold.to - block.start
                           }
                         : {})}
-                      components={blockComponents}
+                      components={block.literal ? literalComponents : blockComponents}
                       urlTransform={
                         allowFileUriLinks
                           ? commentMarkdownFileUriUrlTransform
                           : commentMarkdownUrlTransform
                       }
                     >
-                      {growing && index === blocks.length - 1 && !block.literalMath
-                        ? remend(authored, {
-                            linkMode: 'text-only',
-                            ...(math ? { katex: false, inlineKatex: false } : {})
-                          })
-                        : authored}
+                      {drawn}
                     </MemoizedMarkdown>
                   </CommentMarkdownBlockLineContext.Provider>
                 )

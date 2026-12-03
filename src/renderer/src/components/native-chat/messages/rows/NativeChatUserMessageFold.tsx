@@ -8,7 +8,7 @@ import { nativeChatUserMessageFolds } from '../../../../../../shared/native-chat
 import {
   NATIVE_CHAT_UNKERNED_CSS,
   nativeChatTextHasUnkernedRun
-} from '../../composer/editor/native-chat-unkerned-runs'
+} from '../../native-chat-unkerned-runs'
 
 export function NativeChatUserMessageFold({
   messageId,

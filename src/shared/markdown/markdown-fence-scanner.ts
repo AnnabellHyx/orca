@@ -9,6 +9,7 @@ export type MarkdownFenceTracker = {
 
 // Top-level fence delimiters may be indented by at most three spaces.
 const FENCE_LINE = /[ ]{0,3}(`{3,}|~{3,})/y
+const COMMONMARK_CLOSING_SUFFIX = /[ \t]*/y
 function hasClosingSuffix(content: string, start: number, end: number): boolean {
   let sawWhitespace = false
   for (let index = start; index < end; index += 1) {
@@ -35,7 +36,7 @@ function hasBacktick(content: string, start: number, end: number): boolean {
 }
 
 /** Tracks fenced blocks using the editor parser's closing rules. */
-export function createMarkdownFenceTracker(): MarkdownFenceTracker {
+export function createMarkdownFenceTracker(commonMark = false): MarkdownFenceTracker {
   let marker = ''
   let length = 0
 
@@ -57,10 +58,14 @@ export function createMarkdownFenceTracker(): MarkdownFenceTracker {
       const suffixStart = lineStart + match[0].length
 
       if (length > 0) {
+        COMMONMARK_CLOSING_SUFFIX.lastIndex = suffixStart
         if (
           lineMarker === marker &&
           lineLength >= length &&
-          hasClosingSuffix(content, suffixStart, lineEnd)
+          (commonMark
+            ? COMMONMARK_CLOSING_SUFFIX.test(content) &&
+              COMMONMARK_CLOSING_SUFFIX.lastIndex === lineEnd
+            : hasClosingSuffix(content, suffixStart, lineEnd))
         ) {
           marker = ''
           length = 0
