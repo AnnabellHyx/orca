@@ -320,7 +320,7 @@ function AgentPickerRailTab({
           onMouseDown={(event) => event.preventDefault()}
           onClick={onClick}
           className={cn(
-            'group relative mx-auto grid size-[30px] shrink-0 place-items-center rounded-md outline-none transition-[color,background-color,opacity] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset',
+            'relative mx-auto grid size-[30px] shrink-0 place-items-center rounded-md outline-none transition-[color,background-color,opacity] focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset',
             // The selected agent sits on a faint rounded square, the model rows' highlight tone; hover a fainter one.
             selected
               ? 'bg-foreground/8 text-foreground'
@@ -332,10 +332,7 @@ function AgentPickerRailTab({
           {matched ? (
             <span className="absolute right-0.5 top-0.5 size-1 rounded-full bg-foreground/55" />
           ) : null}
-          {/* Only the selected agent keeps its brand color; the rest are muted monochrome. */}
-          <span className={cn('grid place-items-center', !selected && 'grayscale')}>
-            {children}
-          </span>
+          {children}
         </button>
       </TooltipTrigger>
       {/* Beside the rail, so the label never covers the list. */}
