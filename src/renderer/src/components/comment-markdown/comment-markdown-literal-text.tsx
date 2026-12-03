@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react'
+import { createElement, type ComponentProps } from 'react'
 import type { Components, ExtraProps } from 'react-markdown'
 import { MARKDOWN_LITERAL_TEXT_CLASS } from '../../../../shared/markdown/markdown-render-bounds'
 import {
@@ -31,8 +31,10 @@ export function withMarkdownLiteralText(Span: Components['span'] = 'span') {
         </span>
       )
     }
-    return (
-      <Span {...props} {...(typeof Span === 'string' ? {} : { node })}>
+    return typeof Span === 'string' ? (
+      createElement(Span, props, children)
+    ) : (
+      <Span {...props} node={node}>
         {children}
       </Span>
     )
