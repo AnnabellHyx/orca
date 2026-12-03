@@ -6,6 +6,7 @@ import { useAgentDetectionTargetForWorktree } from '@/lib/agent-session/launch/i
 import { useAgentMenuObservation } from '../../../../agent/launch-menu/use-new-tab-agent-menu-rows'
 import { useAgentLaunchPickerInventory } from '../../../../agent/use-agent-launch-picker-inventory'
 import {
+  AGENT_PICKER_FOOTER_ROW_HEIGHT,
   AgentPickerAgentRail,
   returnToAgentRail,
   useAgentPickerRailPane
@@ -55,6 +56,9 @@ type NativeChatHarnessSwitcherPopoverProps = {
   onClose: () => void
   onNotePick: () => void
 }
+
+/** The 38px search row, six 36px model rows and the effort footer, each with its border. */
+const SWITCHER_BODY_HEIGHT = 38 + 6 * 36 + AGENT_PICKER_FOOTER_ROW_HEIGHT
 
 function HarnessSwitcherBody({
   entries,
@@ -151,12 +155,13 @@ function HarnessSwitcherBody({
   }
   const railPane = useAgentPickerRailPane()
   const hasRail = chatEntries.length > 0
-  const bodyHeight = hasRail ? 292 : undefined
+  const bodyHeight = hasRail ? SWITCHER_BODY_HEIGHT : undefined
   const frame = (pane: ReactNode): ReactNode => (hasRail ? railPane.frame(pane) : pane)
 
   return (
     <div
-      className="scrollbar-sleek flex min-h-0 flex-col overflow-y-auto [&_[cmdk-list]]:min-h-18 [&_[cmdk-root]]:min-h-28"
+      // The list stops on a whole row, so no row is cut off at rest, footer or not.
+      className="scrollbar-sleek flex min-h-0 flex-col overflow-y-auto [&_[cmdk-list]]:min-h-18 [&_[cmdk-list]]:max-h-[round(down,100%,36px)]! [&_[cmdk-root]]:min-h-28"
       style={{ height: bodyHeight }}
       data-agent-launch-picker="true"
       data-picker-pending={hidden || undefined}

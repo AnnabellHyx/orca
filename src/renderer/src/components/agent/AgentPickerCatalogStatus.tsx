@@ -17,7 +17,7 @@ export function AgentPickerCatalogStatus({
   const { ownerKey } = entry
   return (
     <div
-      className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground"
+      className="flex min-h-9 items-center gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"
       role="status"
     >
       <span className="min-w-0 flex-1">{message}</span>
