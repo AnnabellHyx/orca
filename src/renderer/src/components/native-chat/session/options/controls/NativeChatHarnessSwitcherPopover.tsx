@@ -13,6 +13,7 @@ import {
   useAgentPickerRailPane
 } from '../../../../agent/AgentPickerAgentRail'
 import { useAgentPickerDraftScope } from '../../../../agent/agent-launch-picker-drafts'
+import type { AgentLaunchSetupSearch } from '../../../../agent/agent-picker-search-rows'
 import { agentMenuRowSupportsChat } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
@@ -33,7 +34,8 @@ import {
   buildHarnessSwitcherChatEntries,
   isInlineHarnessOptionRow,
   liveHarnessModelPane,
-  commitHarnessRailPick
+  commitHarnessRailPick,
+  switchOptionsFromChoices
 } from './native-chat-harness-switcher-options'
 
 type NativeChatHarnessSwitcherPopoverProps = {
@@ -100,6 +102,32 @@ function HarnessSwitcherBody({
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
   // The live agent lists from its catalog like every other agent; picks go to the live session.
   const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
+  const search: AgentLaunchSetupSearch = {
+    entries: chatEntries,
+    current: {
+      agent: harnessSwitch.selectedAgent as TuiAgent,
+      model: harnessSwitch.pendingSwitch?.model
+    },
+    onPick: (result, close) => {
+      onNotePick()
+      void harnessSwitch.switchTo(
+        result.entry.agent,
+        switchOptionsFromChoices(result.choices),
+        result.model.label
+      )
+      onSelectPane(result.entry.agent)
+      if (close) {
+        onClose()
+      }
+    },
+    onPickAgent: (entry, close) => {
+      onSelectPane(entry.agent)
+      commitHarnessRailPick(entry.agent, harnessSwitch, chatEntries, onNotePick)
+      if (close) {
+        onClose()
+      }
+    }
+  }
 
   const railPane = useAgentPickerRailPane()
   const hasRail = chatEntries.length > 0
@@ -200,9 +228,10 @@ function HarnessSwitcherBody({
           }
           live={showingLiveActive ? liveModelPane : undefined}
           frame={frame}
-          onCommit={(agent, nextOptions) => {
+          search={search}
+          onCommit={(agent, nextOptions, modelLabel) => {
             onNotePick()
-            void harnessSwitch.switchTo(agent, nextOptions)
+            void harnessSwitch.switchTo(agent, nextOptions, modelLabel)
           }}
           onClose={onClose}
         />

@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import { AgentLaunchSetupPanel } from '../../../../agent/AgentLaunchSetupPanel'
+import type { AgentLaunchSetupSearch } from '../../../../agent/agent-picker-search-rows'
 import { useAgentPickerSetup } from '../../../../agent/agent-launch-picker-drafts'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type {
@@ -25,6 +26,7 @@ export function NativeChatHarnessAgentModelPane({
   pendingSwitch,
   live,
   frame,
+  search,
   onCommit,
   onClose
 }: {
@@ -34,7 +36,12 @@ export function NativeChatHarnessAgentModelPane({
   /** The live session's current choices and how to change them, when this is the active agent. */
   live?: LiveHarnessModelPane
   frame: (pane: ReactNode) => ReactNode
-  onCommit: (agent: TuiAgent, options: Record<string, string> | undefined) => void
+  search?: AgentLaunchSetupSearch
+  onCommit: (
+    agent: TuiAgent,
+    options: Record<string, string> | undefined,
+    modelLabel?: string
+  ) => void
   onClose: () => void
 }): ReactNode {
   const pendingSeed = useMemo(
@@ -66,7 +73,12 @@ export function NativeChatHarnessAgentModelPane({
     if (live) {
       live.apply(chatDraft)
     } else {
-      onCommit(entry.agent, switchOptionsFromChoices(agentPickerEffectiveChoices(entry, chatDraft)))
+      const choices = agentPickerEffectiveChoices(entry, chatDraft)
+      const model =
+        typeof choices.model === 'string' && entry.catalog && 'models' in entry.catalog
+          ? entry.catalog.models.find((candidate) => candidate.id === choices.model)
+          : undefined
+      onCommit(entry.agent, switchOptionsFromChoices(choices), model?.label)
     }
     if (close) {
       onClose()
@@ -80,6 +92,8 @@ export function NativeChatHarnessAgentModelPane({
       getDraft={setup.getDraft}
       autoFocus
       frame={frame}
+      search={search}
+      searchPlaceholder="Search all models and agents"
       onDraftChange={(next, edit) => {
         if (live && !live.settable) {
           return

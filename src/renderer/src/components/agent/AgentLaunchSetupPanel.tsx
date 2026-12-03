@@ -62,6 +62,8 @@ export type AgentLaunchSetupPanelProps = {
   initialQuery?: string
   /** Search every agent's models rather than this agent's. */
   search?: AgentLaunchSetupSearch
+  /** A surface can name its cross-agent search without changing normal model pickers. */
+  searchPlaceholder?: string
   /** Select mode's bottom section, under the effort row. */
   children?: ReactNode
   /** Frames search and models, e.g. beside the agent rail; the rows under them stay full width. */
@@ -85,6 +87,7 @@ export function AgentLaunchSetupPanel({
   searchInputRef,
   initialQuery = '',
   search,
+  searchPlaceholder,
   children,
   frame = unframed
 }: AgentLaunchSetupPanelProps) {
@@ -276,9 +279,10 @@ export function AgentLaunchSetupPanel({
             value={modelQuery}
             onValueChange={setModelQuery}
             aria-label={t('agentPicker.searchModels', 'Search models')}
-            placeholder={t('agentPicker.searchAgentModels', 'Search {{agent}} models…', {
-              agent: entry.label
-            })}
+            placeholder={
+              searchPlaceholder ??
+              t('agentPicker.searchAgentModels', 'Search {{agent}} models…', { agent: entry.label })
+            }
             trailing={
               searching ? null : <AgentPickerRefreshModelsButton {...{ entry, disabled }} />
             }
