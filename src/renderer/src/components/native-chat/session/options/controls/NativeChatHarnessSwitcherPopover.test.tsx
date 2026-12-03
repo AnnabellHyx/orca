@@ -69,12 +69,16 @@ function modelOption(current: string, choices: readonly string[]): SessionOption
   }
 }
 
+const ENTRIES = [entry('claude', 'Claude'), entry('codex', 'Codex'), entry('grok', 'Grok')]
+
 function Harness({
   onCommitRows,
-  onSwitch = noop
+  onSwitch = noop,
+  entries = ENTRIES
 }: {
   onCommitRows: (rows: string) => void
   onSwitch?: (agent: string) => void
+  entries?: AgentPickerEntry[]
 }) {
   const [state, setState] = useState({
     agent: 'claude',
@@ -91,7 +95,7 @@ function Harness({
     selectedAgent: state.agent,
     pendingSwitch: null,
     switching: false,
-    entries: [entry('claude', 'Claude'), entry('codex', 'Codex'), entry('grok', 'Grok')],
+    entries,
     // An idle chat switches at once, before the new session reports its options.
     switchTo: async (agent) => {
       onSwitch(agent)
@@ -182,4 +186,19 @@ it('picks the highlighted cross-agent search result with Enter', async () => {
     fireEvent.keyDown(search, { key: 'Enter' })
   })
   expect(onSwitch).toHaveBeenCalledWith('codex')
+})
+
+it('opens on a fixed-size loading frame, never a stand-in list, until the models load', () => {
+  const commits: string[] = []
+  const loading = { ...entry('claude', 'Claude'), catalogRead: 'pending' as const }
+  const view = render(<Harness onCommitRows={(rows) => commits.push(rows)} entries={[loading]} />)
+  const frame = document.querySelector<HTMLElement>('[data-agent-launch-picker]')
+  expect(frame?.hasAttribute('data-picker-loading')).toBe(true)
+  expect(commits.every((rows) => rows === '')).toBe(true)
+
+  view.rerender(<Harness onCommitRows={(rows) => commits.push(rows)} />)
+  const picker = document.querySelector<HTMLElement>('[data-agent-launch-picker]')
+  expect(picker?.hasAttribute('data-picker-loading')).toBe(false)
+  expect(picker?.style.height).toBe(frame?.style.height)
+  expect(commitOf(commits.at(-1) ?? '').rows).toBe(MODELS.claude.join('|'))
 })

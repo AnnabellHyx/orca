@@ -26,12 +26,14 @@ import { nativeChatSessionOptionActionLabel } from '../../../../../../../shared/
 import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
 import { NativeChatModelCombobox } from './NativeChatModelCombobox'
 import { NativeChatHarnessAgentModelPane } from './NativeChatHarnessAgentModelPane'
+import { AgentPickerLoadingFrame } from '../../../../agent/AgentPickerLoadingFrame'
 import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import {
   lastShownEntriesFor,
-  useHiddenWhileOpening,
+  catalogUnread,
+  useHarnessSwitcherOpening,
   rememberLastShownEntries,
   withLastShownEntries
 } from './native-chat-harness-switcher-opening'
@@ -106,10 +108,7 @@ function HarnessSwitcherBody({
     ? (chatEntries.find((entry) => entry.agent === currentPaneAgent) ?? null)
     : null
   const showingLiveActive = currentPaneAgent === harnessSwitch.activeAgent
-  const paneCatalogUnread =
-    paneEntry !== null &&
-    (paneEntry.catalogRead === undefined || paneEntry.catalogRead === 'pending')
-  const hidden = useHiddenWhileOpening(Boolean(pending) || paneCatalogUnread)
+  const opening = useHarnessSwitcherOpening(Boolean(pending) || catalogUnread(paneEntry))
   const inlineOptions = options.filter(isInlineHarnessOptionRow)
   const extraOptions = options.filter((row) => !isInlineHarnessOptionRow(row))
   const orderedInlineOptions = [
@@ -160,6 +159,9 @@ function HarnessSwitcherBody({
   const hasRail = chatEntries.length > 0
   const bodyHeight = hasRail ? SWITCHER_BODY_HEIGHT : undefined
   const frame = (pane: ReactNode): ReactNode => (hasRail ? railPane.frame(pane) : pane)
+  if (opening !== 'ready') {
+    return <AgentPickerLoadingFrame height={SWITCHER_BODY_HEIGHT} hidden={opening === 'hidden'} />
+  }
 
   return (
     <div
@@ -167,7 +169,6 @@ function HarnessSwitcherBody({
       className="scrollbar-sleek flex min-h-0 flex-col overflow-y-auto [&_[cmdk-list]]:min-h-18 [&_[cmdk-list]]:max-h-[round(down,100%,36px)]! [&_[cmdk-root]]:min-h-28"
       style={{ height: bodyHeight }}
       data-agent-launch-picker="true"
-      data-picker-pending={hidden || undefined}
       onKeyDownCapture={returnToAgentRail}
     >
       {hasRail ? (

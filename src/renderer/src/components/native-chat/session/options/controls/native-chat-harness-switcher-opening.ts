@@ -35,14 +35,37 @@ export function lastShownEntriesFor(key: string): AgentPickerEntry[] | undefined
   return lastShownEntries.get(key)
 }
 
-/** Agents or the shown agent's models still loading: hidden briefly so the picker never opens on a
- *  stand-in list, then shown as it is so a slow catalog shows its own loading state. */
-const OPENING_HOLD_MS = 300
-export function useHiddenWhileOpening(loading: boolean): boolean {
-  const [held, setHeld] = useState(true)
+/** The shown agent's models are not read yet, so its list would show only stand-in rows. */
+export function catalogUnread(entry: AgentPickerEntry | null): boolean {
+  return entry !== null && (entry.catalogRead === undefined || entry.catalogRead === 'pending')
+}
+
+/** Short enough to stay inside the open fade; a picker ready by then opens without a loading frame. */
+const OPENING_HIDDEN_MS = 150
+/** A catalog this slow shows its own status rather than holding the picker on the loading frame. */
+const OPENING_LOADING_CAP_MS = 3000
+export type HarnessSwitcherOpening = 'hidden' | 'loading' | 'ready'
+
+/**
+ * How the picker opens while its agents or the shown agent's models load: hidden through the fade,
+ * then a fixed-size loading frame, never a stand-in list. Once ready it stays ready for this open.
+ */
+export function useHarnessSwitcherOpening(loading: boolean): HarnessSwitcherOpening {
+  const [elapsed, setElapsed] = useState<'start' | 'shown' | 'capped'>('start')
+  const [wasReady, setWasReady] = useState(!loading)
+  if (!loading && !wasReady) {
+    setWasReady(true)
+  }
   useEffect(() => {
-    const timer = setTimeout(() => setHeld(false), OPENING_HOLD_MS)
-    return () => clearTimeout(timer)
+    const shown = setTimeout(() => setElapsed('shown'), OPENING_HIDDEN_MS)
+    const capped = setTimeout(() => setElapsed('capped'), OPENING_LOADING_CAP_MS)
+    return () => {
+      clearTimeout(shown)
+      clearTimeout(capped)
+    }
   }, [])
-  return held && loading
+  if (wasReady || !loading || elapsed === 'capped') {
+    return 'ready'
+  }
+  return elapsed === 'start' ? 'hidden' : 'loading'
 }
