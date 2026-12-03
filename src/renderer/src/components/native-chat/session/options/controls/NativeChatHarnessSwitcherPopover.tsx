@@ -6,7 +6,9 @@ import { useAgentDetectionTargetForWorktree } from '@/lib/agent-session/launch/i
 import { useAgentMenuObservation } from '../../../../agent/launch-menu/use-new-tab-agent-menu-rows'
 import { useAgentLaunchPickerInventory } from '../../../../agent/use-agent-launch-picker-inventory'
 import {
+  AGENT_PICKER_FOOTER_ROW_HEIGHT,
   AgentPickerAgentRail,
+  agentPickerBodyHeight,
   returnToAgentRail,
   useAgentPickerRailPane
 } from '../../../../agent/AgentPickerAgentRail'
@@ -39,6 +41,7 @@ import type { NativeChatHarnessSwitchControl } from '../structured/use-native-ch
 import {
   buildHarnessSwitcherChatEntries,
   isInlineHarnessOptionRow,
+  commitHarnessRailPick,
   pendingDraftForEntry,
   switchOptionsFromChoices,
   switchModelLabel
@@ -74,7 +77,6 @@ function OtherAgentSetupPane({
   onCommit: (agent: TuiAgent, options: Record<string, string> | undefined, modelLabel?: string) => void
   onClose: () => void
 }): ReactNode {
-  const t = useTranslate()
   const seed = useMemo(() => pendingDraftForEntry(entry, pendingSwitch), [entry, pendingSwitch])
   const setup = useAgentPickerSetup({
     entry,
@@ -125,32 +127,13 @@ function OtherAgentSetupPane({
         commitDraft(next, true)
         return true
       }}
-    >
-      {entry.surfaces.includes('chat') ? (
-        <div className="flex items-center justify-end border-t border-border px-2.5 py-2">
-          <Button
-            type="button"
-            size="xs"
-            disabled={disabled}
-            onClick={() => {
-              const current = setup.getDraft()
-              if (current) {
-                commitDraft(current, true)
-              }
-            }}
-          >
-            {t('components.native-chat.harnessSwitch.switchTo', 'Switch to {{agent}}', {
-              agent: entry.label
-            })}
-          </Button>
-        </div>
-      ) : null}
-    </AgentLaunchSetupPanel>
+    />
   )
 }
 
 function HarnessSwitcherBody({
   entries,
+  agentOrder,
   harnessSwitch,
   paneAgent,
   onSelectPane,
@@ -167,6 +150,7 @@ function HarnessSwitcherBody({
   entries: AgentPickerEntry[]
   paneAgent: TuiAgent | null
   onSelectPane: (agent: TuiAgent) => void
+  agentOrder?: readonly string[]
 }): React.JSX.Element {
   const t = useTranslate()
   const draftScope = useAgentPickerDraftScope()
@@ -175,9 +159,10 @@ function HarnessSwitcherBody({
       buildHarnessSwitcherChatEntries(
         entries,
         harnessSwitch.activeAgent,
-        harnessSwitch.selectedAgent
+        harnessSwitch.selectedAgent,
+        agentOrder
       ),
-    [entries, harnessSwitch.activeAgent, harnessSwitch.selectedAgent]
+    [entries, harnessSwitch.activeAgent, harnessSwitch.selectedAgent, agentOrder]
   )
 
   const activeTuiAgent = isTuiAgent(harnessSwitch.activeAgent) ? harnessSwitch.activeAgent : null
@@ -200,11 +185,15 @@ function HarnessSwitcherBody({
   // effort, Enter, or Switch — matching the launch picker.
   const railPane = useAgentPickerRailPane()
   const hasRail = chatEntries.length > 0
+  // Room for the effort row and the pending-switch row under the rail.
+  const footer = 2 * AGENT_PICKER_FOOTER_ROW_HEIGHT
+  const bodyHeight = hasRail ? agentPickerBodyHeight(chatEntries.length, false, footer) : undefined
   const frame = (pane: ReactNode): ReactNode => (hasRail ? railPane.frame(pane) : pane)
 
   return (
     <div
       className="scrollbar-sleek flex min-h-0 flex-col overflow-y-auto [&_[cmdk-list]]:min-h-18 [&_[cmdk-root]]:min-h-28"
+      style={{ height: bodyHeight }}
       data-agent-launch-picker="true"
       onKeyDownCapture={returnToAgentRail}
     >
@@ -212,7 +201,10 @@ function HarnessSwitcherBody({
         <AgentPickerAgentRail
           entries={chatEntries}
           pane={currentPaneAgent}
-          onSelect={onSelectPane}
+          onSelect={(next) => {
+            onSelectPane(next)
+            commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick)
+          }}
           paneRef={railPane.paneRef}
         />
       ) : null}
@@ -375,7 +367,14 @@ function ObservedHarnessSwitcherPopover(
     true,
     paneAgent && paneAgent !== harnessSwitch.activeAgent ? paneAgent : undefined
   )
-  return <HarnessSwitcherBody {...props} entries={observedEntries} />
+  const agentOrder = useMemo(
+    () =>
+      observation.model.state === 'settled'
+        ? observation.model.rows.map((row) => row.agent)
+        : undefined,
+    [observation.model]
+  )
+  return <HarnessSwitcherBody {...props} entries={observedEntries} agentOrder={agentOrder} />
 }
 
 /** Mounted only while the composer model/harness popover is open so closed chats add zero overhead. */
