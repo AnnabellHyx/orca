@@ -28,6 +28,7 @@ export function NativeChatHarnessAgentModelPane({
   frame,
   search,
   onSearchQueryChange,
+  searchSlot,
   onCommit,
   onClose
 }: {
@@ -39,6 +40,7 @@ export function NativeChatHarnessAgentModelPane({
   frame: (pane: ReactNode) => ReactNode
   search?: AgentLaunchSetupSearch
   onSearchQueryChange?: (query: string) => void
+  searchSlot?: HTMLElement | null
   onCommit: (
     agent: TuiAgent,
     options: Record<string, string> | undefined,
@@ -95,8 +97,9 @@ export function NativeChatHarnessAgentModelPane({
       autoFocus
       frame={frame}
       search={search}
-      searchPlaceholder="Search all models and agents"
+      searchPlaceholder="Search all models and agents…"
       onSearchQueryChange={onSearchQueryChange}
+      searchSlot={searchSlot}
       onDraftChange={(next, edit) => {
         if (live && !live.settable) {
           return

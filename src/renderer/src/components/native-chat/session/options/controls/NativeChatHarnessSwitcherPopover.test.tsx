@@ -2,7 +2,7 @@
 
 import { Profiler, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type {
   SessionOptionDescriptor,
@@ -21,6 +21,7 @@ const MODELS = {
 } as const
 // Each agent's checked model is not its first row; Grok has none.
 const CHECKED = { claude: 'Sonnet 5.5', codex: 'GPT-6.1 Terra', grok: undefined }
+const noop = () => {}
 
 function entry(agent: keyof typeof MODELS, label: string): AgentPickerEntry {
   return {
@@ -62,7 +63,13 @@ function modelOption(current: string, choices: readonly string[]): SessionOption
   }
 }
 
-function Harness({ onCommitRows }: { onCommitRows: (rows: string) => void }) {
+function Harness({
+  onCommitRows,
+  onSwitch = noop
+}: {
+  onCommitRows: (rows: string) => void
+  onSwitch?: (agent: string) => void
+}) {
   const [state, setState] = useState({
     agent: 'claude',
     snapshot: [modelOption('Sonnet 5.5', MODELS.claude)]
@@ -81,6 +88,7 @@ function Harness({ onCommitRows }: { onCommitRows: (rows: string) => void }) {
     entries: [entry('claude', 'Claude'), entry('codex', 'Codex'), entry('grok', 'Grok')],
     // An idle chat switches at once, before the new session reports its options.
     switchTo: async (agent) => {
+      onSwitch(agent)
       setState({ agent, snapshot: [modelOption('', [])] })
       return true
     }
@@ -152,4 +160,20 @@ it('opens and switches agents with only the target list and its checked row high
     expectOnlyList(commits.slice(before), agent)
   }
   expect(document.body.textContent).not.toMatch(/No models|Available after|Loading models/)
+})
+
+it('picks the highlighted cross-agent search result with Enter', async () => {
+  const onSwitch = vi.fn()
+  render(<Harness onCommitRows={() => {}} onSwitch={onSwitch} />)
+
+  const search = screen.getByPlaceholderText('Search all models and agents…')
+  await act(async () => {
+    fireEvent.change(search, { target: { value: 'GPT-6.1 Terra' } })
+  })
+  expect(screen.getByRole('option', { name: /GPT-6\.1 Terra.*Codex/ })).toBeTruthy()
+
+  await act(async () => {
+    fireEvent.keyDown(search, { key: 'Enter' })
+  })
+  expect(onSwitch).toHaveBeenCalledWith('codex')
 })

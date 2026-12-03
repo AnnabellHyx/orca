@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { AgentLaunchTextModelDefault } from './AgentLaunchTextModelDefault'
 import { AgentPickerModelRow } from './AgentPickerModelRow'
 import { agentLaunchSetupModelRows } from './agent-launch-setup-option-rows'
@@ -7,7 +8,7 @@ import { useSetupModelHighlight } from './use-setup-model-highlight'
 import { AgentPickerLegacyModelsToggle } from './AgentPickerLegacyModelsToggle'
 import { useLegacyModelsExpanded } from './use-legacy-models-expanded'
 import { AgentLaunchInstallPrompt } from './AgentLaunchInstallPrompt'
-import { AgentPickerRefreshModelsButton } from './AgentPickerRefreshModelsButton'
+import { AgentLaunchSetupSearchInput } from './AgentLaunchSetupSearchInput'
 import { AgentPickerCatalogStatus } from './AgentPickerCatalogStatus'
 import {
   AgentPickerChoiceRows,
@@ -16,13 +17,7 @@ import {
   setupRowKey,
   type AgentLaunchSetupSearch
 } from './agent-picker-search-rows'
-import {
-  Command,
-  CommandInput,
-  CommandList,
-  CommandEmpty,
-  CommandGroup
-} from '@/components/ui/command'
+import { Command, CommandList, CommandEmpty, CommandGroup } from '@/components/ui/command'
 import { useTranslate } from '@/i18n/use-translate'
 import { isScreenSubmitShortcut } from '@/lib/keyboard/screen-submit-shortcut'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
@@ -65,6 +60,7 @@ export type AgentLaunchSetupPanelProps = {
   /** A surface can name its cross-agent search without changing normal model pickers. */
   searchPlaceholder?: string
   onSearchQueryChange?: (query: string) => void
+  searchSlot?: HTMLElement | null
   /** Select mode's bottom section, under the effort row. */
   children?: ReactNode
   /** Frames search and models, e.g. beside the agent rail; the rows under them stay full width. */
@@ -90,6 +86,7 @@ export function AgentLaunchSetupPanel({
   search,
   searchPlaceholder,
   onSearchQueryChange,
+  searchSlot,
   children,
   frame = unframed
 }: AgentLaunchSetupPanelProps) {
@@ -117,6 +114,10 @@ export function AgentLaunchSetupPanel({
     }
   }
   const [modelQuery, setModelQuery] = useState(initialQuery)
+  const updateModelQuery = (query: string) => {
+    setModelQuery(query)
+    onSearchQueryChange?.(query)
+  }
   const state = agentLaunchSetupState(entry, draft, disabled)
   const { models, currentModel, hasModels, catalogPending, catalogMessage, modelInArguments } =
     state
@@ -152,7 +153,6 @@ export function AgentLaunchSetupPanel({
     (setup) =>
       setup.entry.agent === search?.current?.agent && setup.model.id === search.current.model
   )
-  // A search over every agent starts on the form's current model when it is listed, else on the first result.
   const highlight = useSetupModelHighlight(
     modelList,
     searching
@@ -187,16 +187,34 @@ export function AgentLaunchSetupPanel({
     modelList.current
       ?.querySelector<HTMLInputElement>('[cmdk-input]')
       ?.focus({ preventScroll: true })
-  // Levels lead the row; speed and the rest sit at its end.
   const isLevel = (row: (typeof state.optionRows)[number]) =>
     row.category === 'thought_level' && row.kind.type === 'select'
-  const optionRows =
-    installed && !searching
-      ? [...state.optionRows.filter(isLevel), ...state.optionRows.filter((row) => !isLevel(row))]
-      : []
+  const optionRows = installed
+    ? [...state.optionRows.filter(isLevel), ...state.optionRows.filter((row) => !isLevel(row))]
+    : []
+  const searchInput = (
+    <AgentLaunchSetupSearchInput
+      entry={entry}
+      inputRef={searchInputRef}
+      autoFocus={autoFocus}
+      disabled={!search && state.modelDisabled}
+      catalogPending={catalogPending}
+      value={modelQuery}
+      onValueChange={updateModelQuery}
+      ariaLabel={t(
+        search ? 'agentPicker.searchAllModelsAndAgents' : 'agentPicker.searchModels',
+        search ? 'Search all models and agents' : 'Search models'
+      )}
+      placeholder={
+        searchPlaceholder ??
+        t('agentPicker.searchAgentModels', 'Search {{agent}} models…', { agent: entry.label })
+      }
+      global={Boolean(searchSlot)}
+      searching={searching}
+    />
+  )
   return (
     <div
-      // Why: in a height-capped picker only the model list gives up room, beside the rail too.
       className={`flex w-full flex-col ${frame === unframed ? 'min-h-0' : 'shrink-0'}`}
       data-agent-launch-setup=""
       onKeyDownCapture={(event) => {
@@ -234,7 +252,6 @@ export function AgentLaunchSetupPanel({
             enterPick.current = false
           }}
           onKeyDownCapture={(event) => {
-            // A button in the search row (Refresh) owns its own Enter.
             const enter = event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)
             enterPick.current = mode === 'select' && enter && !isImeOwnedKeyboardEvent(event)
             if (
@@ -253,7 +270,6 @@ export function AgentLaunchSetupPanel({
             }
           }}
           onKeyDown={(event) => {
-            // ArrowDown past the last model moves on to the rows under the card.
             if (event.key === 'ArrowDown' && !searching && choices.length) {
               const items = event.currentTarget.querySelectorAll(
                 '[cmdk-item]:not([data-disabled="true"])'
@@ -273,25 +289,7 @@ export function AgentLaunchSetupPanel({
             }
           }}
         >
-          <CommandInput
-            ref={searchInputRef}
-            autoFocus={autoFocus}
-            disabled={!search && state.modelDisabled}
-            aria-busy={catalogPending}
-            value={modelQuery}
-            onValueChange={(query) => {
-              setModelQuery(query)
-              onSearchQueryChange?.(query)
-            }}
-            aria-label={t('agentPicker.searchModels', 'Search models')}
-            placeholder={
-              searchPlaceholder ??
-              t('agentPicker.searchAgentModels', 'Search {{agent}} models…', { agent: entry.label })
-            }
-            trailing={
-              searching ? null : <AgentPickerRefreshModelsButton {...{ entry, disabled }} />
-            }
-          />
+          {searchSlot ? createPortal(searchInput, searchSlot) : searchInput}
           {!installed && !searching ? (
             <AgentLaunchInstallPrompt entry={entry} />
           ) : (
@@ -321,6 +319,7 @@ export function AgentLaunchSetupPanel({
                     choices={choiceResults}
                     current={search?.current}
                     disabled={disabled}
+                    query={modelQuery}
                     onPick={(setup) => search?.onPick(setup, takeEnterPick())}
                     onPickAgent={(candidate) => search?.onPickAgent(candidate, takeEnterPick())}
                   />
@@ -332,7 +331,6 @@ export function AgentLaunchSetupPanel({
                       modelInArguments={modelInArguments}
                       onSelect={pickModel}
                     />
-                    {/* One keyed array, so a row moving between sections keeps its highlight. */}
                     {[
                       ...modelRows.rows.map(renderModelRow),
                       ...modelRows.legacyRows.map(renderModelRow),

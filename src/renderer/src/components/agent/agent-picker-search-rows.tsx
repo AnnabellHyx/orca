@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react'
+import { Fragment, type ReactNode, type Ref } from 'react'
 import { Check } from 'lucide-react'
 import { AgentVariantIcon } from '@/components/agent/icons/AgentVariantIcon'
 import { CommandItem } from '@/components/ui/command'
@@ -63,6 +63,7 @@ export function AgentPickerSearchResults({
   choices,
   current,
   disabled,
+  query,
   onPick,
   onPickAgent
 }: {
@@ -71,6 +72,7 @@ export function AgentPickerSearchResults({
   choices: readonly AgentPickerChoice[]
   current?: AgentLaunchSetupSearch['current']
   disabled?: boolean
+  query: string
   onPick: (setup: AgentPickerSetup) => void
   onPickAgent: (entry: AgentPickerEntry) => void
 }) {
@@ -110,11 +112,11 @@ export function AgentPickerSearchResults({
           >
             <AgentVariantIcon agent={setup.entry.agent} size={14} />
             <span className="min-w-0 flex-1 truncate">
-              {[setup.model.label, effort?.label].filter(Boolean).join(' · ')}
+              {highlightText([setup.model.label, effort?.label].filter(Boolean).join(' · '), query)}
             </span>
-            {setup.entry.defaultSurface === 'chat' && entrySetupLabel(setup.entry) ? (
-              <span className="text-xs text-muted-foreground">{entrySetupLabel(setup.entry)}</span>
-            ) : null}
+            <span className="max-w-[110px] shrink-0 truncate text-[11.5px] leading-4 text-muted-foreground">
+              {highlightText(setup.entry.label, query)}
+            </span>
             <span className="flex size-3.5 shrink-0 items-center justify-center">
               {checked ? <Check className="size-3.5 text-muted-foreground" /> : null}
             </span>
@@ -136,6 +138,37 @@ export function AgentPickerSearchResults({
       ))}
     </>
   )
+}
+
+/** The mock's search rows make the model and its owning agent independently scannable. */
+function highlightText(text: string, query: string): ReactNode {
+  const needle = query.trim()
+  if (!needle) {
+    return text
+  }
+  const lower = text.toLocaleLowerCase()
+  const queryLower = needle.toLocaleLowerCase()
+  const pieces: ReactNode[] = []
+  let cursor = 0
+  let index = lower.indexOf(queryLower)
+  while (index !== -1) {
+    if (index > cursor) {
+      pieces.push(text.slice(cursor, index))
+    }
+    pieces.push(
+      <mark key={`${index}-${cursor}`} className="bg-transparent font-semibold text-foreground">
+        {text.slice(index, index + needle.length)}
+      </mark>
+    )
+    cursor = index + needle.length
+    index = lower.indexOf(queryLower, cursor)
+  }
+  if (cursor < text.length) {
+    pieces.push(text.slice(cursor))
+  }
+  return pieces.length
+    ? pieces.map((piece, index) => <Fragment key={index}>{piece}</Fragment>)
+    : text
 }
 
 /** The full-width rows under the card (ArrowUp from the first goes back to the search), or over

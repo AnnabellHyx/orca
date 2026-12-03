@@ -151,7 +151,7 @@ function HarnessSwitcherBody({
           entries={chatEntries}
           pane={currentPaneAgent}
           matchingAgents={matchingAgents}
-          fullWidthSearch
+          searchRef={railPane.searchRef}
           onSelect={(next) => {
             onSelectPane(next)
             commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick)
@@ -234,6 +234,7 @@ function HarnessSwitcherBody({
           live={showingLiveActive ? liveModelPane : undefined}
           frame={frame}
           search={search}
+          searchSlot={railPane.searchSlot}
           onSearchQueryChange={setSearchQuery}
           onCommit={(agent, nextOptions, modelLabel) => {
             onNotePick()
