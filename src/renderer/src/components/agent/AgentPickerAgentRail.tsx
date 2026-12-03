@@ -175,7 +175,7 @@ export function AgentPickerAgentRail({
           className={cn(
             'absolute inset-0 flex flex-col [&_[cmdk-list]]:h-auto [&_[cmdk-list]]:max-h-none [&_[cmdk-list]]:min-h-0! [&_[cmdk-list]]:flex-1 [&>[cmdk-root]]:overflow-y-auto [&>[cmdk-root]]:scrollbar-sleek',
             fullWidthSearch &&
-              '[&_[cmdk-input]]:absolute [&_[cmdk-input]]:left-[-2.5rem] [&_[cmdk-input]]:top-[-2.25rem] [&_[cmdk-input]]:w-[calc(100%+2.5rem)] [&>[cmdk-root]]:pt-9'
+              '[&_[data-cmdk-input-wrapper]]:absolute [&_[data-cmdk-input-wrapper]]:left-[-2.5rem] [&_[data-cmdk-input-wrapper]]:top-[-2.25rem] [&_[data-cmdk-input-wrapper]]:w-[calc(100%+2.5rem)] [&>[cmdk-root]]:pt-9'
           )}
         />
       </div>
