@@ -198,7 +198,8 @@ export function liveHarnessModelPane(
   agent: AgentPickerEntry['agent'] | null,
   model: SessionOptionDescriptor,
   options: readonly SessionOptionDescriptor[],
-  onSetOption: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+  onSetOption: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void,
+  pendingIds: ReadonlySet<string> = new Set()
 ): LiveHarnessModelPane | undefined {
   if (!agent || model.kind.type !== 'select' || model.action) {
     return undefined
@@ -238,12 +239,25 @@ export function liveHarnessModelPane(
       onSetOption(option, option.kind.type === 'boolean' ? value === 'true' : value)
     }
   }
+  const effort = inline.find((option) => option.category === 'thought_level')
   // While a switched-to session starts, its options aren't settable yet; picks wait for it.
-  return { draft, apply, settable: model.settable }
+  return {
+    draft,
+    apply,
+    settable: model.settable,
+    pendingIds,
+    // Without a `default` choice the session cannot be reset, so the picker offers no Default level.
+    levelDefaultResettable:
+      effort?.kind.type === 'select' &&
+      effort.kind.choices.some((choice) => choice.value === 'default')
+  }
 }
 
 export type LiveHarnessModelPane = {
   draft: AgentPickerDraft
   apply: (draft: AgentPickerDraft) => void
   settable: boolean
+  /** Options with a write in flight; their controls wait rather than show a pick that is dropped. */
+  pendingIds: ReadonlySet<string>
+  levelDefaultResettable: boolean
 }

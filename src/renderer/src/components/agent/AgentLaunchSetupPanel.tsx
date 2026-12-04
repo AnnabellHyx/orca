@@ -29,6 +29,7 @@ import {
   applyAgentPickerEdit,
   type AgentPickerEdit
 } from '../../../../shared/agent-launch/picker/agent-launch-picker-edits'
+import { liveSessionEffortRows } from '../native-chat/session/options/controls/native-chat-effort-levels'
 import { agentPickerCatalogAuthoritative } from '../../../../shared/agent-launch/picker/agent-launch-picker-authority'
 import {
   filterAgentPickerEntries,
@@ -65,6 +66,8 @@ export type AgentLaunchSetupPanelProps = {
   children?: ReactNode
   /** Frames search and models, e.g. beside the agent rail; the rows under them stay full width. */
   frame?: (pane: ReactNode) => ReactNode
+  /** A live session: writes in flight, and whether effort can return to its default. */
+  live?: { pendingIds: ReadonlySet<string>; levelDefaultResettable: boolean }
 }
 
 const unframed = (pane: ReactNode) => pane
@@ -87,7 +90,8 @@ export function AgentLaunchSetupPanel({
   onSearchQueryChange,
   searchSlot,
   children,
-  frame = unframed
+  frame = unframed,
+  live
 }: AgentLaunchSetupPanelProps) {
   const t = useTranslate()
   const footer = useRef<AgentLaunchSetupFooterHandle>(null)
@@ -182,11 +186,8 @@ export function AgentLaunchSetupPanel({
   }
   const focusSearch = () =>
     modelList.current?.querySelector<HTMLElement>('[cmdk-input]')?.focus({ preventScroll: true })
-  const isLevel = (row: (typeof state.optionRows)[number]) =>
-    row.category === 'thought_level' && row.kind.type === 'select'
-  const optionRows = installed
-    ? [...state.optionRows.filter(isLevel), ...state.optionRows.filter((row) => !isLevel(row))]
-    : []
+  // The inline footer places effort first itself.
+  const optionRows = installed ? liveSessionEffortRows(state.optionRows, live) : []
   const searchInput = (
     <AgentLaunchSetupSearchInput
       entry={entry}
@@ -351,7 +352,7 @@ export function AgentLaunchSetupPanel({
             <NativeChatSessionOptionRows
               options={optionRows}
               shownReason={null}
-              pendingIds={new Set()}
+              pendingIds={live?.pendingIds ?? new Set()}
               divided={false}
               layout="inline"
               onSet={(option, value) => {

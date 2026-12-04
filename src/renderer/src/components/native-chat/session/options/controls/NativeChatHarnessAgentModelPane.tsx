@@ -100,6 +100,7 @@ export function NativeChatHarnessAgentModelPane({
       searchPlaceholder="Search all models and agents…"
       onSearchQueryChange={onSearchQueryChange}
       searchSlot={searchSlot}
+      live={live}
       onDraftChange={(next, edit) => {
         if (live && !live.settable) {
           return

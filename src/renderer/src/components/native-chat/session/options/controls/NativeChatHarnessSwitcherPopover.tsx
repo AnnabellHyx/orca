@@ -116,7 +116,7 @@ function HarnessSwitcherBody({
     ...inlineOptions.filter((row) => row.category !== 'thought_level')
   ]
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
-  const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
+  const livePane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption, pendingIds)
   const matchingAgents = useMemo(
     () => matchingHarnessSearchAgents(chatEntries, searchQuery),
     [chatEntries, searchQuery]
@@ -254,7 +254,7 @@ function HarnessSwitcherBody({
               ? harnessSwitch.pendingSwitch
               : undefined
           }
-          live={showingLiveActive ? liveModelPane : undefined}
+          live={showingLiveActive ? livePane : undefined}
           frame={frame}
           search={search}
           searchSlot={railPane.searchSlot}
@@ -266,7 +266,7 @@ function HarnessSwitcherBody({
           onClose={onClose}
         />
       )}
-      {paneEntry && showingLiveActive && liveModelPane && extraOptions.length > 0 ? (
+      {paneEntry && showingLiveActive && livePane && extraOptions.length > 0 ? (
         <NativeChatSessionOptionRows
           options={extraOptions}
           shownReason={null}
