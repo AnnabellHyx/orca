@@ -67,6 +67,8 @@ const bindAgentRailScroll = (rail: HTMLElement | null) => {
     if (event.type !== 'pointerdown' || event.target === rail) {
       userScrolled = true
       userHeight = rail.clientHeight
+      // A wheel at either end moves nothing and fires no scroll; the offset is still where it rests.
+      userOffset = rail.scrollTop
     }
   }
   const settle = () => {
