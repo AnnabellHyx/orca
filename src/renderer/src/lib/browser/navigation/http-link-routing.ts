@@ -190,6 +190,7 @@ function executeHttpLink(
     ? effectiveSourceOwner.kind === 'local'
     : !remoteRuntimeActive
   const openLinksInApp = state?.settings?.openLinksInApp === true
+  const background = opts.background === true || (state ? isHttpLinkBackgroundOpen(state) : false)
   // A client fallback tab browses from this desktop, so it cannot reach the owner's loopback either.
   const prefersOrca =
     openLinksInApp ||
@@ -215,7 +216,7 @@ function executeHttpLink(
       (!effectiveSourceOwner && remoteRuntimeActive))
   ) {
     if (workspaceHttpLinkBrowserOpener && state) {
-      const fields = prepareRemoteHttpLinkTab(state, worktreeId)
+      const fields = prepareRemoteHttpLinkTab(state, worktreeId, background)
       const reveal = captureBrowserLinkReveal(
         () => storeAccessor?.() ?? state,
         storeSubscriber,
@@ -239,7 +240,7 @@ function executeHttpLink(
       settleHttpLinkBrowserOpen(
         opening,
         reveal,
-        opts.onBrowserOpenComplete ? isHttpLinkBackgroundOpen(state) : false,
+        opts.onBrowserOpenComplete ? background : false,
         opts.onBrowserOpenComplete
       )
       return 'orca-browser'
@@ -261,19 +262,17 @@ function executeHttpLink(
           url: chosenUrl,
           intent: { kind: 'url' },
           linkContext: { linkIntent: null, ...opts.linkContext, canReveal: reveal.canReveal },
-          ...(isHttpLinkBackgroundOpen(state)
-            ? { focusOnCreate: false, selectWorktree: false }
-            : {})
+          ...(background ? { focusOnCreate: false, selectWorktree: false } : {})
         })
         settleHttpLinkBrowserOpen(
           opening,
           reveal,
-          opts.onBrowserOpenComplete ? isHttpLinkBackgroundOpen(state) : false,
+          opts.onBrowserOpenComplete ? background : false,
           opts.onBrowserOpenComplete
         )
         return
       }
-      const activate = !isHttpLinkBackgroundOpen(state) && reveal.canReveal()
+      const activate = !background && reveal.canReveal()
       reveal.dispose()
       if (activate && !isFloatingWorkspaceId(worktreeId)) {
         reselectWorkspaceKeepingHost(state, worktreeId)

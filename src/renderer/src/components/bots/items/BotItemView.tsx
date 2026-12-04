@@ -3,7 +3,7 @@
 // BotItemPane holds it under the back row and sends typing from anywhere in it to the comment box.
 // The comment box always stays at the bottom: a reply to the agent's question is a comment, typed there
 // or picked from the question's quick replies.
-import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useLatestHandler } from '@/lib/use-latest-handler'
@@ -47,6 +47,7 @@ import { BotItemNavRow } from './BotItemStepper'
 import { BotItemLoading } from './BotItemLoading'
 import { BotItemCloseNote } from './BotItemCloseNote'
 import { BotItemChatLink } from './BotItemChatLink'
+import { BotItemLinksInBackgroundContext } from './bot-item-links-background'
 import { botItemChatTarget } from './bot-item-chat-target'
 import { BOT_ITEM_GUTTER as GUTTER } from './bot-item-gutter'
 
@@ -287,9 +288,11 @@ export function BotItemBody({
     follow.scrollMessageToTop
   )
   const waitingOn = waitingLine ? { ...waitingLine, asker: item.owner.name ?? bot.name } : null
+  const linksInBackground = useContext(BotItemLinksInBackgroundContext)
   const links = useNativeChatLinkActions(fileContext?.fileLinkContext ?? null, pane, {
     sessionId: null,
-    isVisible: true
+    isVisible: true,
+    background: linksInBackground
   })
   return (
     <div
