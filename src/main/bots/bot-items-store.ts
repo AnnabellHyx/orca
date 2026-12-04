@@ -61,7 +61,6 @@ export class BotItemsStore extends BotItemsOwner {
     return [...uploads]
   }
 
-  /** Open items owned by `botId` in `chatIds`, using `idx_items_owner_open` without scanning closed history. */
   openInChats(
     botId: string,
     chatIds: readonly string[],

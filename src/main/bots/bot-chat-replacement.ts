@@ -17,9 +17,11 @@ async function finishBotChatHandover(
   runtime: OrcaRuntimeService,
   bot: Bot | null,
   sessionId: string,
-  chatTitle: string | null,
   targetSessionId?: string
 ): Promise<void> {
+  const chatTitle = bot
+    ? (readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null)
+    : null
   const handover = bot
     ? await handOverBotChatToHome(runtime, bot, {
         sessionIds: [sessionId],
@@ -43,37 +45,30 @@ export async function closeReplacedBotChat(
   options: { deferRunHandover?: boolean; targetSessionId?: string } = {}
 ): Promise<Closed> {
   const bot = options.deferRunHandover ? null : botOfSession(runtime.bots, sessionId)
-  const chatTitle = bot
-    ? (readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null)
-    : null
   const closed = await close(sessionId, { runtime, skipBotHandover: true })
   if (closed.stopped && !options.deferRunHandover) {
-    await finishBotChatHandover(runtime, bot, sessionId, chatTitle, options.targetSessionId)
+    await finishBotChatHandover(runtime, bot, sessionId, options.targetSessionId)
   }
   return closed
 }
 
 /** After `/new` or an agent change saves the new Home Chat, hand the old Home's Runs over to it. */
-export async function handOverReplacedBotChatRuns(
+export const handOverReplacedBotChatRuns = async (
   runtime: OrcaRuntimeService,
   bot: Bot,
   replaced: string | null,
   nextSessionId: string
-): Promise<void> {
+): Promise<void> => {
   if (replaced && replaced !== nextSessionId) {
-    const title = readAgentSessionRecordStore()?.getRecord(replaced)?.conversationName ?? null
-    await finishBotChatHandover(runtime, bot, replaced, title, nextSessionId)
+    await finishBotChatHandover(runtime, bot, replaced, nextSessionId)
   }
 }
 
-/** Runtime hooks for `botChatSessions` replacement: defer Run handover until the new Home exists. */
 export const runtimeBotChatReplacement = (runtime: OrcaRuntimeService) => ({
-  closeChat: (sessionId: string) =>
-    closeReplacedBotChat(runtime, sessionId, undefined, { deferRunHandover: true }),
-  dropUnreadMail: async (bot: Bot, replaced: string | null, nextSessionId?: string) => {
-    if (nextSessionId) {
-      await handOverReplacedBotChatRuns(runtime, bot, replaced, nextSessionId)
-    }
+  closeChat: (id: string) =>
+    closeReplacedBotChat(runtime, id, undefined, { deferRunHandover: true }),
+  dropUnreadMail: async (bot: Bot, replaced: string | null, next?: string) => {
+    await (next ? handOverReplacedBotChatRuns(runtime, bot, replaced, next) : undefined)
     await dropReplacedChatMail(runtime, bot.id, replaced)
   }
 })

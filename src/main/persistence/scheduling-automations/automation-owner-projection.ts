@@ -107,16 +107,6 @@ export function automationWorkspaceSshPin(
     : { targetId, generation: sshTargetGenerationForConnection(state, targetId) }
 }
 
-function buildReposById(repos: readonly Repo[]) {
-  const byId = new Map<string, Repo[]>()
-  for (const repo of repos) {
-    const rows = byId.get(repo.id) ?? []
-    rows.push(repo)
-    byId.set(repo.id, rows)
-  }
-  return byId
-}
-
 export function automationProjectionContext(
   state: PersistedState,
   storageAuthority: AutomationStorageAuthority,
@@ -124,7 +114,17 @@ export function automationProjectionContext(
 ): AutomationProjectionContext {
   let reposById: Map<string, Repo[]> | undefined
   let targetIdByGeneration: Map<number, string> | undefined
-  const getReposById = () => (reposById ??= buildReposById(state.repos))
+  const getReposById = () => {
+    if (!reposById) {
+      reposById = new Map()
+      for (const repo of state.repos) {
+        const rows = reposById.get(repo.id) ?? []
+        rows.push(repo)
+        reposById.set(repo.id, rows)
+      }
+    }
+    return reposById
+  }
   const usage = withUsage ? automationUsageSummaries(state) : null
   return {
     storageAuthority,
@@ -234,8 +234,11 @@ function findAutomationById(list: readonly Automation[] | undefined, id: string)
   if (!list?.length) {
     return undefined
   }
-  const byId = automationsByIdCache.get(list) ?? new Map(list.map((e) => [e.id, e]))
-  automationsByIdCache.set(list, byId)
+  let byId = automationsByIdCache.get(list)
+  if (!byId) {
+    byId = new Map(list.map((e) => [e.id, e]))
+    automationsByIdCache.set(list, byId)
+  }
   return byId.get(id)
 }
 

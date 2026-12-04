@@ -122,6 +122,11 @@ function makeFakeHost(
     isSessionTabVisible: (id: string) => records.has(id) && !retired.has(id),
     readOnly: false
   }
+  const emptyReads = {
+    turnAttribution: async () => ({ messages: [] }),
+    queue: async () => ({ kind: 'get', card: null }),
+    operationWindow: async () => ({ snapshot: { items: [], submissions: [] } })
+  }
   const host = {
     deps: {
       store,
@@ -136,35 +141,16 @@ function makeFakeHost(
     isSessionTabVisible: (id: string) => records.has(id) && !retired.has(id),
     getSessionTabId: (id: string) => (records.has(id) && !retired.has(id) ? `tab-${id}` : null),
     setSessionTabVisibility: vi.fn(async (id: string, visible: boolean) => {
-      if (visible) {
-        retired.delete(id)
-      } else {
-        retired.add(id)
-      }
+      void (visible ? retired.delete(id) : retired.add(id))
     }),
     close: vi.fn(async () => {}),
     readUsageLimitContinue: vi.fn(async () => options.usageLimitState),
     usageLimitContinue: {
       disposition: vi.fn(async () => options.usageLimitDisposition ?? 'ended')
     },
-    journalReads: vi.fn(async () => ({
-      turnAttribution: async () => ({ messages: [] }),
-      queue: async () => ({ kind: 'get', card: null }),
-      operationWindow: async () => ({ snapshot: { items: [], submissions: [] } })
-    })),
+    journalReads: vi.fn(async () => emptyReads),
     conversation: vi.fn(async () => ({
-      journal: {
-        reads: {
-          turnAttribution: async () => ({ messages: [] }),
-          queue: async () => ({ kind: 'get', card: null }),
-          operationWindow: async () => ({ snapshot: { items: [], submissions: [] } })
-        },
-        readInOrder: <T>(fn: (reads: unknown) => T) =>
-          fn({
-            turnAttribution: async () => ({ messages: [] }),
-            queue: async () => ({ kind: 'get', card: null })
-          })
-      }
+      journal: { reads: emptyReads, readInOrder: <T>(fn: (reads: unknown) => T) => fn(emptyReads) }
     }))
   }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test host implementing only the collaborators exercised by these invariants.
@@ -632,6 +618,48 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(afterRead.notified).toBe(true)
     expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 2)
 
+    // Finished-only close unbinds finished Runs silently; >10 active Runs all move while finished Run unbinds.
+    const makeCoordRun = (coord: OrcaSessionId, objective: string) =>
+      db.createRun({
+        objective,
+        coordinatorHandle: null,
+        coordinatorPaneKey: null,
+        coordinatorOrcaSessionId: coord
+      })
+    const finChat = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1215')
+    const finRun = makeCoordRun(finChat, 'already done')
+    const closedFin = await handOverBotChatToHome(runtime, currentBot, {
+      sessionIds: [finChat],
+      chatId: finChat,
+      reason: 'closed'
+    })
+    expect(closedFin.notified).toBe(false)
+    expect(db.getRun(finRun.id)?.coordinator_orca_session_id).toBeNull()
+
+    const manyChat = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1216')
+    const activeIds = Array.from({ length: 12 }, (_, idx) => {
+      const r = makeCoordRun(manyChat, `active ${idx}`)
+      const t = db.createTask({ runId: r.id, spec: `task ${idx}` })
+      db.createDispatchContext({
+        taskId: t.id,
+        assigneeHandle: `term_many_${idx}`,
+        creator: { kind: 'system' },
+        maxDepth: Number.MAX_SAFE_INTEGER
+      })
+      return r.id
+    })
+    const staleRun = makeCoordRun(manyChat, 'stale alongside 12 active')
+    const manyMoved = await handOverBotChatToHome(runtime, currentBot, {
+      sessionIds: [manyChat],
+      chatId: manyChat,
+      reason: 'closed'
+    })
+    expect(manyMoved.handedOver).toBe(true)
+    expect(activeIds.every((id) => db.getRun(id)?.coordinator_orca_session_id === nextHome)).toBe(
+      true
+    )
+    expect(db.getRun(staleRun.id)?.coordinator_orca_session_id).toBeNull()
+
     const suppressed = await withoutBotHandover(bot.id, () =>
       handOverBotChatToHome(runtime, currentBot, {
         sessionIds: [CLEARED_ROOT],
@@ -750,6 +778,16 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     await settleBotRequestFailure(
       runtime,
       turnFailure(SIDE, 'turn-quota-2', 'usageLimitReached', 'Usage limit reached')
+    )
+    expect(messagesFor(db, HOME)).toEqual([])
+
+    // 2b. Recovered usage-limit pause (cut already cleared: state === undefined, disposition === 'ended') stays silent.
+    setStructuredAgentSessionHost(
+      makeFakeHost(records, { usageLimitState: undefined, usageLimitDisposition: 'ended' }).host
+    )
+    await settleBotRequestFailure(
+      runtime,
+      turnFailure(SIDE, 'turn-quota-recovered', 'usageLimitReached', 'Usage limit reached')
     )
     expect(messagesFor(db, HOME)).toEqual([])
 

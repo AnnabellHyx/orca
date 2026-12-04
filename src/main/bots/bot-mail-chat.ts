@@ -7,7 +7,7 @@ import { closeStructuredAgentSessionChild } from '../runtime/agent-session/lifec
 import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
 import { botChatTakingMail, botChatTakingMailNow } from '../runtime/rpc/methods/bots-chats'
 import { runtimeBotChats } from './bot-chat-session'
-import { handOverBotChatToHome } from './bot-side-chat-handover'
+import { handOverBotChatToHome, isBotHandoverSuppressed } from './bot-side-chat-handover'
 
 /** The session mail for `chatId` reaches; Home Chat once that chat takes none (a room deleted or
  *  left, a chat closed), so item changes and worker reports are never left without a reader. */
@@ -52,12 +52,16 @@ export async function closeMemberChat(
 ): Promise<void> {
   // A closed host would skip the close, leaving the chat taking mail and its Runs where they are.
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
+  const suppressed = isBotHandoverSuppressed(member.botId)
   const chatTitle =
     readAgentSessionRecordStore()?.getRecord(member.sessionId)?.conversationName ?? null
   const closed = await closeStructuredAgentSessionChild(member.sessionId, {
     runtime,
     skipBotHandover: true
   })
+  if (suppressed || isBotHandoverSuppressed(member.botId)) {
+    return
+  }
   const finish = async () => {
     const bot = runtime.bots.list().find((entry) => entry.id === member.botId)
     if (bot) {
