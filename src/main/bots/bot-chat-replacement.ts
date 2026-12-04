@@ -64,12 +64,15 @@ export async function handOverReplacedBotChatRuns(
   } catch (error) {
     const store = readAgentSessionRecordStore()
     const run = (fn: () => unknown) => Promise.resolve().then(fn)
-    await Promise.allSettled([
-      run(() => runtime.bots.setChatSession(bot.id, replaced)),
-      ...(!store || store.getRecord(replaced)
-        ? [run(() => showBotSessionTab(runtime, bot, replaced))]
-        : [])
-    ])
+    const restore = async () => {
+      await runtime.bots.setChatSession(bot.id, replaced)
+      await runtime.flushBotStore?.()
+    }
+    const tasks = [run(restore)]
+    if (!store || store.getRecord(replaced)) {
+      tasks.push(run(() => showBotSessionTab(runtime, bot, replaced)))
+    }
+    await Promise.allSettled(tasks)
     throw error
   }
   await finishBotChatHandover(runtime, bot, replaced, next)

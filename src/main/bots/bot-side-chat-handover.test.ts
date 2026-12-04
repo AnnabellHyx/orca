@@ -78,11 +78,13 @@ const botRecord = (sessionId: string, conversationName?: string) =>
       ...(conversationName ? { conversationName } : {})
     })
   )
-// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
-const asyncItemsRemote = (store: BotItemsStore) =>
-  ({
+function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
+  const remote = {
     openInChats: async (b: string, c: readonly string[], l: number) => store.openInChats(b, c, l)
-  }) as unknown as BotItemsRemote
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
+  return remote as unknown as BotItemsRemote
+}
 
 function makeFakeHost(
   records: Map<string, ReturnType<typeof agentSessionConversationView>>,
@@ -199,6 +201,14 @@ const createCoordRun = (
     coordinatorOrcaSessionId
   })
 
+const addDispatch = (db: OrchestrationDb, taskId: string, assigneeHandle: string) =>
+  db.createDispatchContext({
+    taskId,
+    assigneeHandle,
+    creator: { kind: 'system' },
+    maxDepth: Number.MAX_SAFE_INTEGER
+  })
+
 describe('bot side-chat close, delete, replace, and failure handover to Home Chat', () => {
   let rig: QueuedMessageTestRig | undefined
   let db: OrchestrationDb | undefined
@@ -245,12 +255,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const bot = makeBot(HOME)
     const run = createCoordRun(db, 'side work', SIDE)
     const task = db.createTask({ runId: run.id, spec: 'fix ci', taskTitle: 'Fix CI job' })
-    const dispatch = db.createDispatchContext({
-      taskId: task.id,
-      assigneeHandle: 'term_worker',
-      creator: { kind: 'system' },
-      maxDepth: Number.MAX_SAFE_INTEGER
-    })
+    const dispatch = addDispatch(db, task.id, 'term_worker')
     // Unread report already pointed at the deleted side chat must repoint for Home Chat.
     const report = db.insertMessage({
       runId: run.id,
@@ -363,12 +368,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const bot = makeBot(HOME)
     const finishedRun = createCoordRun(db, 'already done', IDLE_SIDE)
     const finishedTask = db.createTask({ runId: finishedRun.id, spec: 'done work' })
-    const finishedDispatch = db.createDispatchContext({
-      taskId: finishedTask.id,
-      assigneeHandle: 'term_done',
-      creator: { kind: 'system' },
-      maxDepth: Number.MAX_SAFE_INTEGER
-    })
+    const finishedDispatch = addDispatch(db, finishedTask.id, 'term_done')
     db.db
       .prepare("UPDATE dispatch_contexts SET status = 'completed' WHERE id = ?")
       .run(finishedDispatch.id)
@@ -434,16 +434,11 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     const sideRun = createCoordRun(db, 'side close work', SIDE)
     const sideTask = db.createTask({ runId: sideRun.id, spec: 'run checks' })
-    db.createDispatchContext({
-      taskId: sideTask.id,
-      assigneeHandle: 'term_side',
-      creator: { kind: 'system' },
-      maxDepth: Number.MAX_SAFE_INTEGER
-    })
+    addDispatch(db, sideTask.id, 'term_side')
 
     const notified: [string, string][] = []
     let currentBot = bot
-    let failNextFlush = true
+    let flushCalls = 0
     const publishedTabs: string[] = []
     const runtime = asRuntime({
       bots: {
@@ -454,8 +449,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
         }
       },
       flushBotStore: async () => {
-        if (failNextFlush) {
-          failNextFlush = false
+        flushCalls += 1
+        if (flushCalls === 1) {
           throw new Error('disk full')
         }
       },
@@ -502,15 +497,35 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       }
     })
 
-    // 2a. If flushing the new Home fails, bot.chatSessionId rolls back to old Home and Runs stay intact.
+    // 2a. If flushing the new Home fails, bot.chatSessionId rolls back, flushes rollback, and keeps Runs intact.
     await expect(chats.reset(bot.id)).rejects.toThrow('disk full')
     expect(currentBot.chatSessionId).toBe(HOME)
+    expect(flushCalls).toBe(2)
     expect(publishedTabs).toContain(HOME)
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(sideRun.id)!)).toBe(HOME)
     expect(await chats.ensure(bot.id)).toBe(HOME)
 
-    // 2b. Once flush succeeds, Home /new hands over active Runs from old Home to the new Home Chat.
+    // 2b. A Run awaiting another bot's answer stays active and hands over rather than being retired.
+    const askRun = createCoordRun(db, 'awaiting bot answer', HOME)
+    db.admitBotRequest({
+      rootKey: 'root-ask',
+      fromBotId: bot.id,
+      toBotId: 'bot-peer',
+      purpose: 'question',
+      depth: 1,
+      record: '{}',
+      message: {
+        from: `run:${askRun.id}`,
+        to: 'session:peer-home',
+        subject: 'Status?',
+        body: 'Ready?',
+        type: 'question'
+      }
+    })
+
+    // 2c. Once flush succeeds, Home /new hands over active Runs (including outgoing-question Runs) to the new Home.
     const nextHome = await chats.reset(bot.id)
+    expect(currentRunCoordinatorOrcaSessionId(db.getRun(askRun.id)!)).toBe(nextHome)
     expect(isOrcaSessionId(nextHome)).toBe(true)
     if (!isOrcaSessionId(nextHome)) {
       throw new Error('expected OrcaSessionId')
@@ -596,15 +611,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     // Finished-only close unbinds finished Runs silently; >10 active Runs all move while finished Run unbinds.
     const liveDb = db
-    const makeCoordRun = (coord: OrcaSessionId, objective: string) =>
-      liveDb.createRun({
-        objective,
-        coordinatorHandle: null,
-        coordinatorPaneKey: null,
-        coordinatorOrcaSessionId: coord
-      })
     const finChat = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1215')
-    const finRun = makeCoordRun(finChat, 'already done')
+    const finRun = createCoordRun(liveDb, 'already done', finChat)
     const closedFin = await handOverBotChatToHome(runtime, currentBot, {
       sessionIds: [finChat],
       chatId: finChat,
@@ -615,17 +623,12 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     const manyChat = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1216')
     const activeIds = Array.from({ length: 12 }, (_, idx) => {
-      const r = makeCoordRun(manyChat, `active ${idx}`)
+      const r = createCoordRun(liveDb, `active ${idx}`, manyChat)
       const t = liveDb.createTask({ runId: r.id, spec: `task ${idx}` })
-      liveDb.createDispatchContext({
-        taskId: t.id,
-        assigneeHandle: `term_many_${idx}`,
-        creator: { kind: 'system' },
-        maxDepth: Number.MAX_SAFE_INTEGER
-      })
+      addDispatch(liveDb, t.id, `term_many_${idx}`)
       return r.id
     })
-    const reservedRemoteRun = makeCoordRun(manyChat, 'reserved remote start')
+    const reservedRemoteRun = createCoordRun(liveDb, 'reserved remote start', manyChat)
     const reservedRemoteTask = liveDb.createTask({ runId: reservedRemoteRun.id, spec: 'remote' })
     liveDb.db
       .prepare(
@@ -639,7 +642,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
          VALUES (?, ?, 'env_1', 'conv_1', 'reserved', 'req_1', 'pending', ?)`
       )
       .run(reservedRemoteTask.id, reservedRemoteRun.id, manyChat)
-    const staleRun = makeCoordRun(manyChat, 'stale alongside 12 active')
+    const staleRun = createCoordRun(liveDb, 'stale alongside 12 active', manyChat)
     const manyMoved = await handOverBotChatToHome(runtime, currentBot, {
       sessionIds: [manyChat],
       chatId: manyChat,
@@ -800,11 +803,17 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     )
     expect(messagesFor(db, HOME)).toEqual([])
 
-    // 5. Unrecovered turn failure on side chat holding an open item notifies Home Chat ONCE.
-    await settleBotRequestFailure(
-      runtime,
-      turnFailure(SIDE, 'turn-err-1', 'providerError', 'Context window exceeded')
-    )
+    // 5-6. Concurrent unrecovered failures on a side chat holding an open item notify Home ONCE.
+    await Promise.all([
+      settleBotRequestFailure(
+        runtime,
+        turnFailure(SIDE, 'turn-err-1', 'providerError', 'Context window exceeded')
+      ),
+      settleBotRequestFailure(
+        runtime,
+        turnFailure(SIDE, 'turn-err-2', 'providerError', 'Second failure')
+      )
+    ])
     expect(messagesFor(db, HOME)).toHaveLength(1)
     expect(messagesFor(db, HOME)[0]).toMatchObject({
       from_handle: BOT_SIDE_CHAT_NOTICE_SENDER,
@@ -815,13 +824,6 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(messagesFor(db, HOME)[0]?.body).toContain('Context window exceeded')
     expect(messagesFor(db, HOME)[0]?.body).toContain(`#${item.number}`)
     expect(notified).toEqual([[formatOrcaSessionAddress(HOME), 'escalation']])
-
-    // 6. A second unrecovered failure while the first notice is still unread is deduplicated.
-    await settleBotRequestFailure(
-      runtime,
-      turnFailure(SIDE, 'turn-err-2', 'providerError', 'Second failure')
-    )
-    expect(messagesFor(db, HOME)).toHaveLength(1)
 
     // 7. Once Home Chat reads the first notice, a non-auto-resuming usage limit notifies once.
     db.markAsRead([messagesFor(db, HOME)[0]!.id], { kind: 'session', sessionId: HOME })

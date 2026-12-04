@@ -109,7 +109,6 @@ export function unbindFinishedRuns(
     )
   }
 }
-
 export function readSideChatRuns(db: OrchestrationDb, from: readonly OrcaSessionId[], inc = false) {
   const bound = [
     ...new Set(
@@ -124,8 +123,8 @@ export function readSideChatRuns(db: OrchestrationDb, from: readonly OrcaSession
   if (bound.length) {
     const r = sqlIn(bound)
     const m = sqlIn(bound.map((id) => `run:${id}`))
-    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT l.run_id FROM remote_run_links l JOIN remote_placements rp ON rp.conversation_id = l.conversation_id WHERE l.run_id ${r.clause} AND l.state = 'open' AND rp.state = 'reserved' UNION SELECT DISTINCT run_id FROM tasks WHERE run_id ${r.clause} AND status IN ('pending', 'ready', 'dispatched', 'blocked') UNION SELECT DISTINCT run_id FROM decision_gates WHERE run_id ${r.clause} AND status = 'pending' UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${m.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${r.clause} AND status = 'pending'`
-    const args = [...r.args, ...r.args, ...r.args, ...r.args, ...r.args, ...m.args, ...r.args]
+    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT l.run_id FROM remote_run_links l JOIN remote_placements rp ON rp.conversation_id = l.conversation_id WHERE l.run_id ${r.clause} AND l.state = 'open' AND rp.state = 'reserved' UNION SELECT DISTINCT run_id FROM tasks WHERE run_id ${r.clause} AND status IN ('pending', 'ready', 'dispatched', 'blocked') UNION SELECT DISTINCT run_id FROM decision_gates WHERE run_id ${r.clause} AND status = 'pending' UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${m.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${r.clause} AND status = 'pending' UNION SELECT DISTINCT run_id FROM remote_owned_questions WHERE run_id ${r.clause} AND ended IS NULL UNION SELECT DISTINCT substr(m.from_handle, 5) AS run_id FROM messages m JOIN bot_requests br ON br.message_id = m.id WHERE m.from_handle ${m.clause} AND m.type IN ('question', 'handoff') AND substr(m.from_handle, 1, 4) = 'run:' AND NOT EXISTS (SELECT 1 FROM bot_request_outcomes o WHERE o.message_id = br.message_id) UNION SELECT DISTINCT substr(asker, 5) AS run_id FROM peer_questions_out WHERE asker ${m.clause} AND awaiting = 1`
+    const args = [r, r, r, r, r, m, r, r, m, m].flatMap((x) => x.args)
     runIds = rowIds(db.db.prepare(sql).all(...args), 'run_id')
   }
   const activeRunSet = new Set(runIds)
@@ -145,7 +144,6 @@ export function readSideChatRuns(db: OrchestrationDb, from: readonly OrcaSession
   const finishedRunIds = bound.filter((id) => !activeRunSet.has(id))
   return { runIds, finishedRunIds, workers, hasActiveRuns }
 }
-
 export async function readSideChatItems(
   rt: Pick<OrcaRuntimeService, 'botItems'>,
   botId: string,

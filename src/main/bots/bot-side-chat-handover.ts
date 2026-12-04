@@ -219,8 +219,8 @@ export async function notifySideChatTurnFailure(
     if (
       !home ||
       work.resolveChatRoot(home) === chatRoot ||
-      sent(home) ||
-      !(await work.isFailureUnrecovered(failure, err))
+      !(await work.isFailureUnrecovered(failure, err)) ||
+      sent(home)
     ) {
       return false
     }
