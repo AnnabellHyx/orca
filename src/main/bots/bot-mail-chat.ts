@@ -54,18 +54,24 @@ export async function closeMemberChat(
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
   const chatTitle =
     readAgentSessionRecordStore()?.getRecord(member.sessionId)?.conversationName ?? null
-  const { stopped } = await closeStructuredAgentSessionChild(member.sessionId, {
+  const closed = await closeStructuredAgentSessionChild(member.sessionId, {
     runtime,
     skipBotHandover: true
   })
-  const bot = stopped ? runtime.bots.list().find((entry) => entry.id === member.botId) : undefined
-  if (!bot) {
-    return
+  const finish = async () => {
+    const bot = runtime.bots.list().find((entry) => entry.id === member.botId)
+    if (bot) {
+      await handOverBotChatToHome(runtime, bot, {
+        sessionIds: [member.sessionId],
+        chatId: member.sessionId,
+        chatTitle,
+        reason: 'closed'
+      })
+    }
   }
-  await handOverBotChatToHome(runtime, bot, {
-    sessionIds: [member.sessionId],
-    chatId: member.sessionId,
-    chatTitle,
-    reason: 'closed'
-  })
+  if (closed.stopped) {
+    await finish()
+  } else if (closed.whenStartEnds) {
+    void closed.whenStartEnds.then((settled) => (settled ? finish() : undefined))
+  }
 }

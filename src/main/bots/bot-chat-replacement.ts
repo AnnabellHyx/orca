@@ -13,6 +13,26 @@ import { handOverBotChatToHome } from './bot-side-chat-handover'
 
 type Closed = Pick<StructuredAgentSessionCloseOutcome, 'stopped' | 'reason'>
 
+async function finishBotChatHandover(
+  runtime: OrcaRuntimeService,
+  bot: Bot | null,
+  sessionId: string,
+  chatTitle: string | null,
+  targetSessionId?: string
+): Promise<void> {
+  const handover = bot
+    ? await handOverBotChatToHome(runtime, bot, {
+        sessionIds: [sessionId],
+        chatTitle,
+        reason: targetSessionId ? 'replaced' : 'closed',
+        ...(targetSessionId ? { targetSessionId } : {})
+      })
+    : null
+  if (!handover?.handedOver) {
+    retireChatRuns(runtime, sessionId)
+  }
+}
+
 export async function closeReplacedBotChat(
   runtime: OrcaRuntimeService,
   sessionId: string,
@@ -28,17 +48,7 @@ export async function closeReplacedBotChat(
     : null
   const closed = await close(sessionId, { runtime, skipBotHandover: true })
   if (closed.stopped && !options.deferRunHandover) {
-    const handover = bot
-      ? await handOverBotChatToHome(runtime, bot, {
-          sessionIds: [sessionId],
-          chatTitle,
-          reason: options.targetSessionId ? 'replaced' : 'closed',
-          ...(options.targetSessionId ? { targetSessionId: options.targetSessionId } : {})
-        })
-      : null
-    if (!handover?.handedOver) {
-      retireChatRuns(runtime, sessionId)
-    }
+    await finishBotChatHandover(runtime, bot, sessionId, chatTitle, options.targetSessionId)
   }
   return closed
 }
@@ -50,18 +60,9 @@ export async function handOverReplacedBotChatRuns(
   replaced: string | null,
   nextSessionId: string
 ): Promise<void> {
-  if (!replaced || replaced === nextSessionId) {
-    return
-  }
-  const chatTitle = readAgentSessionRecordStore()?.getRecord(replaced)?.conversationName ?? null
-  const handover = await handOverBotChatToHome(runtime, bot, {
-    sessionIds: [replaced],
-    chatTitle,
-    reason: 'replaced',
-    targetSessionId: nextSessionId
-  })
-  if (!handover.handedOver) {
-    retireChatRuns(runtime, replaced)
+  if (replaced && replaced !== nextSessionId) {
+    const title = readAgentSessionRecordStore()?.getRecord(replaced)?.conversationName ?? null
+    await finishBotChatHandover(runtime, bot, replaced, title, nextSessionId)
   }
 }
 

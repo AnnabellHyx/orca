@@ -1,5 +1,4 @@
 // Shared active-work reads and notice helpers for bot side-chat handover and failure alerts.
-import { createHash } from 'node:crypto'
 import type { Bot } from '../../shared/bot-types'
 import type { BotItemStatus } from '../../shared/bots/bot-items'
 import { BOT_SIDE_CHAT_NOTICE_SENDER } from '../../shared/bots/bot-side-chat-notice-sender'
@@ -10,37 +9,45 @@ import {
 } from '../../shared/agent-session/identity/orca-session-address'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { canonicalOrcaSessionId } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
+import { runLifecycleWriteTransaction } from '../runtime/orchestration/db/lifecycle-write-transaction-runner'
 import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { isBotBackgroundRun, type BotBackgroundRuns } from './bot-background-run-records'
 import type { BotItemRecord } from './bot-items-schema'
 
 const NOTICE_LIMIT = 10
 const TITLE_MAX = 80
-const itemStatusLabel = (status: BotItemStatus): string =>
-  status === 'working' ? 'in progress' : status.replace('_', ' ')
+const itemStatusLabel = (s: BotItemStatus) =>
+  s === 'working' ? 'in progress' : s.replace('_', ' ')
+const sqlIn = (values: readonly string[]) =>
+  values.length <= 200
+    ? { clause: `IN (${values.map(() => '?').join(', ')})`, args: values }
+    : { clause: 'IN (SELECT value FROM json_each(?))', args: [JSON.stringify(values)] }
+const rowStr = (row: unknown, key: string): string | null => {
+  const v = row && typeof row === 'object' ? Object.getOwnPropertyDescriptor(row, key)?.value : null
+  return typeof v === 'string' ? v : null
+}
 
-export type ActiveDispatchSummary = { id: string; title: string | null }
-
-export const shortNoticeHash = (parts: readonly unknown[]): string =>
-  createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
+export type ActiveDispatchSummary = { id: string; runId: string | null; title: string | null }
 export const resolveChatRoot = (id: string): string =>
   isOrcaSessionId(id) ? canonicalOrcaSessionId(id) : id
 export function cleanInlineText(text: string | null | undefined, max: number): string | null {
   const s = text?.replace(/\s+/g, ' ').trim()
   return !s ? null : s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
-export const sideChatLabel = (chatId: string, title: string | null | undefined): string =>
-  cleanInlineText(title, TITLE_MAX)
-    ? `"${cleanInlineText(title, TITLE_MAX)}" (chat:${chatId})`
-    : `chat:${chatId}`
-export const sideChatSubjectName = (chatId: string, title: string | null | undefined): string =>
-  cleanInlineText(title, 50) ? `"${cleanInlineText(title, 50)}"` : chatId.slice(0, 8)
+export function sideChatNames(chatId: string, title: string | null | undefined) {
+  const full = cleanInlineText(title, TITLE_MAX)
+  const short = cleanInlineText(title, 50)
+  return {
+    label: full ? `"${full}" (chat:${chatId})` : `chat:${chatId}`,
+    subject: short ? `"${short}"` : chatId.slice(0, 8)
+  }
+}
 
 export function collectCandidateOrcaIds(sessionIds: readonly string[], chatId?: string) {
   const ids = new Set<OrcaSessionId>()
   for (const raw of chatId ? [...sessionIds, chatId] : sessionIds) {
     if (isOrcaSessionId(raw)) {
-      ids.add(raw).add(canonicalOrcaSessionId(raw))
+      ids.add(canonicalOrcaSessionId(raw)).add(raw)
     }
   }
   return [...ids]
@@ -54,61 +61,37 @@ function queryActiveDispatches(
   if (values.length === 0) {
     return []
   }
-  const arg = JSON.stringify(values)
+  const { clause, args } = sqlIn(values)
+  const titleExpr = `COALESCE(NULLIF(TRIM(t.display_name), ''), NULLIF(TRIM(t.task_title), ''))`
   const rows = db.db
     .prepare(
-      `SELECT d.id AS id, t.display_name, t.task_title FROM dispatch_contexts d
-       LEFT JOIN tasks t ON t.id = d.task_id AND t.run_id = d.run_id
-       WHERE d.${column} IN (SELECT value FROM json_each(?)) AND d.status IN ('pending', 'dispatched')
+      `SELECT d.id AS id, d.run_id AS run_id, ${titleExpr} AS title FROM dispatch_contexts d LEFT JOIN tasks t ON t.id = d.task_id AND t.run_id = d.run_id WHERE d.${column} ${clause} AND d.status IN ('pending', 'dispatched')
        UNION ALL
-       SELECT rd.dispatch_id AS id, t.display_name, t.task_title FROM remote_dispatches rd
-       LEFT JOIN tasks t ON t.id = rd.task_id AND t.run_id = rd.run_id
-       WHERE rd.${column} IN (SELECT value FROM json_each(?))
-         AND rd.status IN ('pending', 'dispatched') AND rd.task_settled_here = 0
-       LIMIT ?`
+       SELECT rd.dispatch_id AS id, rd.run_id AS run_id, ${titleExpr} AS title FROM remote_dispatches rd LEFT JOIN tasks t ON t.id = rd.task_id AND t.run_id = rd.run_id WHERE rd.${column} ${clause} AND rd.status IN ('pending', 'dispatched') AND rd.task_settled_here = 0 LIMIT ?`
     )
-    .all(arg, arg, NOTICE_LIMIT)
-  return rows.flatMap((row): ActiveDispatchSummary[] => {
-    if (typeof row !== 'object' || row === null || !('id' in row) || typeof row.id !== 'string') {
-      return []
-    }
-    const raw =
-      ('display_name' in row && typeof row.display_name === 'string' && row.display_name.trim()) ||
-      ('task_title' in row && typeof row.task_title === 'string' && row.task_title.trim()) ||
-      null
-    return [{ id: row.id, title: cleanInlineText(raw, TITLE_MAX) }]
+    .all(...args, ...args, NOTICE_LIMIT)
+  return rows.flatMap((r): ActiveDispatchSummary[] => {
+    const id = rowStr(r, 'id')
+    return id
+      ? [{ id, runId: rowStr(r, 'run_id'), title: cleanInlineText(rowStr(r, 'title'), TITLE_MAX) }]
+      : []
   })
 }
 
-const hasAnyRow = (db: OrchestrationDb, sql: string, ...args: string[]) =>
-  db.db.prepare(sql).get(...args) !== undefined
-
-function hasPendingRunActivity(
-  db: OrchestrationDb,
-  runIds: readonly string[],
-  sessionIds: readonly string[]
-): boolean {
-  if (
-    runIds.length > 0 &&
-    hasAnyRow(
-      db,
-      `SELECT 1 FROM messages WHERE to_handle IN (SELECT value FROM json_each(?)) AND read = 0 AND delivery_contract = 'current_delivery' UNION ALL SELECT 1 FROM question_threads WHERE run_id IN (SELECT value FROM json_each(?)) AND status = 'pending' LIMIT 1`,
-      JSON.stringify(runIds.map((id) => `run:${id}`)),
-      JSON.stringify(runIds)
-    )
-  ) {
-    return true
+/** Unbinds finished Runs so only active Runs transfer to Home Chat on close/replacement. */
+export function unbindFinishedRuns(db: OrchestrationDb, runIds: readonly string[]): void {
+  if (runIds.length === 0) {
+    return
   }
-  if (sessionIds.length === 0) {
-    return false
-  }
-  const takenBy = JSON.stringify(sessionIds.map((id) => `session:${id}`))
-  return hasAnyRow(
-    db,
-    `SELECT 1 FROM bot_requests WHERE taken_by IN (SELECT value FROM json_each(?)) AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by IN (SELECT value FROM json_each(?)) AND awaiting = 1 LIMIT 1`,
-    takenBy,
-    takenBy
+  const stmt = db.db.prepare(
+    `UPDATE runs SET coordinator_handle = NULL, coordinator_pane_key = NULL, coordinator_orca_session_id = NULL, coordinator_orca_session_id_generation = NULL, consumer_generation = consumer_generation + 1, updated_at = datetime('now') WHERE id = ?`
   )
+  runLifecycleWriteTransaction(db.db, 'unbind_finished_runs', () => {
+    for (const id of runIds) {
+      stmt.run(id)
+      db.fenceUnacknowledgedMailboxDeliveries(`run:${id}`)
+    }
+  })
 }
 
 /** Synchronously reads Runs and active local/remote workers bound to a side chat. */
@@ -117,7 +100,7 @@ export function readSideChatRuns(
   fromIds: readonly OrcaSessionId[],
   includeCreated = false
 ) {
-  const runIds = [
+  const boundRunIds = [
     ...new Set(
       fromIds.flatMap((orcaSessionId) =>
         db
@@ -126,19 +109,47 @@ export function readSideChatRuns(
       )
     )
   ]
-  const workersById = new Map<string, ActiveDispatchSummary>()
-  for (const w of [
-    ...queryActiveDispatches(db, 'run_id', runIds),
+  const runWorkers = queryActiveDispatches(db, 'run_id', boundRunIds)
+  const allWorkers = [
+    ...runWorkers,
     ...(includeCreated ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds) : [])
-  ]) {
-    workersById.set(w.id, workersById.get(w.id) ?? w)
+  ]
+  const workers = [...new Map(allWorkers.map((w) => [w.id, w])).values()].slice(0, NOTICE_LIMIT)
+  const activeRunSet = new Set(runWorkers.flatMap((w) => (w.runId ? [w.runId] : [])))
+  if (boundRunIds.length > 0) {
+    const mailIn = sqlIn(boundRunIds.map((id) => `run:${id}`))
+    const runIn = sqlIn(boundRunIds)
+    for (const r of db.db
+      .prepare(
+        `SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${mailIn.clause} AND read = 0 AND delivery_contract = 'current_delivery'
+         UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${runIn.clause} AND status = 'pending'`
+      )
+      .all(...mailIn.args, ...runIn.args)) {
+      const id = rowStr(r, 'run_id')
+      if (id) {
+        activeRunSet.add(id)
+      }
+    }
   }
-  const workers = [...workersById.values()].slice(0, NOTICE_LIMIT)
+  const runIds = [...activeRunSet]
+  const qIn =
+    includeCreated && fromIds.length > 0 && !runIds.length && !workers.length
+      ? sqlIn(fromIds.map((id) => `session:${id}`))
+      : null
+  const hasActiveRuns =
+    runIds.length > 0 ||
+    workers.length > 0 ||
+    (qIn !== null &&
+      db.db
+        .prepare(
+          `SELECT 1 FROM bot_requests WHERE taken_by ${qIn.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${qIn.clause} AND awaiting = 1 LIMIT 1`
+        )
+        .get(...qIn.args, ...qIn.args) !== undefined)
   return {
     runIds,
+    finishedRunIds: boundRunIds.filter((id) => !activeRunSet.has(id)),
     workers,
-    hasActiveRuns:
-      workers.length > 0 || hasPendingRunActivity(db, runIds, includeCreated ? fromIds : [])
+    hasActiveRuns
   }
 }
 
@@ -149,10 +160,10 @@ export async function readSideChatActiveWork(
   botId: string,
   fromIds: readonly OrcaSessionId[],
   chatId: string,
-  options: { includeItems: boolean; includeCreatedDispatches?: boolean }
+  opts: { includeItems: boolean; includeCreatedDispatches?: boolean }
 ) {
-  const runs = readSideChatRuns(db, fromIds, options.includeCreatedDispatches)
-  const store = options.includeItems
+  const runs = readSideChatRuns(db, fromIds, opts.includeCreatedDispatches)
+  const store = opts.includeItems
     ? await runtime.botItems?.existingStore?.().catch(() => null)
     : null
   const listed = await store
@@ -161,25 +172,31 @@ export async function readSideChatActiveWork(
   return { ...runs, items: listed?.items ?? [], totalItems: listed?.total ?? 0 }
 }
 
-export function formatSideChatWorkLines(input: {
-  items: readonly BotItemRecord[]
-  totalItems: number
-  workers: readonly ActiveDispatchSummary[]
-  automations?: readonly { id: string; name: string }[]
-}): string[] {
-  const fmtItem = (i: BotItemRecord) => {
-    const t = cleanInlineText(i.title, TITLE_MAX)
-    return `#${i.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(i.status)})`
-  }
-  const more =
-    input.totalItems > input.items.length ? ` (+${input.totalItems - input.items.length} more)` : ''
+const fmtItem = (x: BotItemRecord) => {
+  const t = cleanInlineText(x.title, TITLE_MAX)
+  return `#${x.number}${t ? ` "${t}"` : ''} (${itemStatusLabel(x.status)})`
+}
+
+export function formatSideChatWorkLines(
+  i: {
+    items: readonly BotItemRecord[]
+    totalItems: number
+    workers: readonly ActiveDispatchSummary[]
+    automations?: readonly { id: string; name: string }[]
+    hasActiveRuns?: boolean
+  },
+  runFallback?: string
+): string[] {
+  const extra = i.totalItems > i.items.length ? ` (+${i.totalItems - i.items.length} more)` : ''
   return [
-    input.items.length ? `Open items: ${input.items.map(fmtItem).join(', ')}${more}.` : '',
-    input.workers.length
-      ? `Active workers: ${input.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
-      : '',
-    input.automations?.length
-      ? `Active waits/automations routed here: ${input.automations.map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`).join(', ')}.`
+    i.items.length ? `Open items: ${i.items.map(fmtItem).join(', ')}${extra}.` : '',
+    i.workers.length
+      ? `Active workers: ${i.workers.map((w) => (w.title ? `dispatch:${w.id} ("${w.title}")` : `dispatch:${w.id}`)).join(', ')}.`
+      : i.hasActiveRuns && runFallback
+        ? runFallback
+        : '',
+    i.automations?.length
+      ? `Active waits/automations routed here: ${i.automations.map((a) => `"${cleanInlineText(a.name, TITLE_MAX) ?? a.id}"`).join(', ')}.`
       : ''
   ].filter(Boolean)
 }
@@ -191,29 +208,25 @@ export function botSideChatRoot(
   lookAround?: BotBackgroundRuns,
   record?: Parameters<typeof isBotBackgroundRun>[1] | null
 ): OrcaSessionId | null {
-  if (!isOrcaSessionId(sessionId)) {
-    return null
-  }
-  const chatRoot = canonicalOrcaSessionId(sessionId)
-  const isHome = Boolean(bot.chatSessionId && resolveChatRoot(bot.chatSessionId) === chatRoot)
-  return isHome || (lookAround && isBotBackgroundRun(lookAround, record ?? { sessionId }))
+  const chatRoot = isOrcaSessionId(sessionId) ? canonicalOrcaSessionId(sessionId) : null
+  return !chatRoot ||
+    (bot.chatSessionId && resolveChatRoot(bot.chatSessionId) === chatRoot) ||
+    (lookAround && isBotBackgroundRun(lookAround, record ?? { sessionId }))
     ? null
     : chatRoot
 }
 
 export const hasUnreadSideChatNotice = (
   db: OrchestrationDb,
-  toHandle: string,
+  target: OrcaSessionId,
   field: 'sideChatHandover' | 'sideChatFailure',
   chatRoot: string
 ): boolean =>
-  hasAnyRow(
-    db,
-    `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`,
-    toHandle,
-    BOT_SIDE_CHAT_NOTICE_SENDER,
-    chatRoot
-  )
+  db.db
+    .prepare(
+      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
+    )
+    .get(formatOrcaSessionAddress(target), BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
 export function postSideChatNotice(
   runtime: Pick<OrcaRuntimeService, 'notifyMessageArrived'>,

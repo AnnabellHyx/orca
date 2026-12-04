@@ -74,6 +74,9 @@ export function createTables(this: OrchestrationDb): void {
       ON remote_dispatches(creator_orca_session_id);
     CREATE INDEX IF NOT EXISTS idx_remote_dispatches_creator_pane
       ON remote_dispatches(creator_pane_key);
+    CREATE INDEX IF NOT EXISTS idx_dispatch_creator_session_active
+      ON dispatch_contexts(creator_orca_session_id)
+      WHERE status IN ('pending', 'dispatched');
     CREATE INDEX IF NOT EXISTS idx_remote_dispatches_run_active
       ON remote_dispatches(run_id)
       WHERE status IN ('pending', 'dispatched') AND task_settled_here = 0;

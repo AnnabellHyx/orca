@@ -57,10 +57,19 @@ export type AutomationDefinitionOperations = {
   ) => void
 }
 
+const listedAutomationsCache = new WeakMap<readonly Automation[], Automation[]>()
+
 export function listAutomations(state: PersistedState): Automation[] {
-  return (state.automations ?? [])
+  const raw = state.automations ?? []
+  const cached = listedAutomationsCache.get(raw)
+  if (cached) {
+    return cached.slice()
+  }
+  const projected = raw
     .map((automation) => automationWithLaunchSetup(normalizeAutomationSessionReuse(automation)))
     .sort((left, right) => left.name.localeCompare(right.name))
+  listedAutomationsCache.set(raw, projected)
+  return projected.slice()
 }
 
 export function createAutomation(

@@ -67,7 +67,7 @@ export class BotItemsStore extends BotItemsOwner {
     chatIds: readonly string[],
     limit: number
   ): { items: BotItemRecord[]; total: number } {
-    if (chatIds.length === 0 || limit <= 0) {
+    if (!chatIds.length || limit <= 0) {
       return { items: [], total: 0 }
     }
     const where = `owner_bot_id = ? AND status IN (${OPEN_STATUS_PLACEHOLDERS}) AND chat_id IN (SELECT value FROM json_each(?))`
@@ -78,11 +78,11 @@ export class BotItemsStore extends BotItemsOwner {
       )
       .all(...args, limit)
       .map(itemRecordOf)
-    const countRow =
+    const row =
       items.length < limit
         ? null
         : this.db.prepare(`SELECT COUNT(*) AS count FROM items WHERE ${where}`).get(...args)
-    return { items, total: countRow ? Number(countRow.count ?? items.length) : items.length }
+    return { items, total: row ? Number(row.count ?? items.length) : items.length }
   }
 
   shrinkMemory(): void {

@@ -12,7 +12,7 @@ import {
 } from '../../../../../bots/bot-request-view'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { botOfSession } from '../../../../../bots/bot-session-tabs'
-import { notifySideChatTurnFailure } from '../../../../../bots/bot-side-chat-failure-notice'
+import { notifySideChatTurnFailure } from '../../../../../bots/bot-side-chat-handover'
 import { runtimeBotGroups } from '../../../../../bots/bot-group-runtime'
 import { awaitsAnswer } from '../../../../../bots/bot-request-policy'
 import { readBotTurn } from './bot-recipient'
