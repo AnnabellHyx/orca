@@ -33,7 +33,8 @@ export function useBotSlackSetup(
   bot: Bot,
   teamId: string | undefined,
   /** Slack's page opened in Orca's browser, behind the dialog. */
-  onStepAside?: () => void
+  onStepAside?: () => void,
+  returningToTokenForm = false
 ): {
   step: BotSlackSetupStep
   view: BotSlackView
@@ -216,7 +217,7 @@ export function useBotSlackSetup(
 
   // `resume`: after an outage, that workspace's state is read again, never a fresh pick or a stale link.
   const start = useCallback(
-    async (resume?: string, viaHandOff?: boolean) => {
+    async (resume?: string, viaHandOff?: boolean, restoreTokenForm = false) => {
       const mount = mounted.current
       setStep({ kind: 'checking' })
       const view = await refreshBotSlack(bot)
@@ -227,7 +228,12 @@ export function useBotSlackSetup(
         setStep({ kind: 'failed', code: view.status === 'failed' ? view.error : '' })
         return
       }
-      setStep(initialSlackSetupStep(bot, view.slack, teamId, resume, viaHandOff))
+      const next = initialSlackSetupStep(bot, view.slack, teamId, resume, viaHandOff)
+      setStep(
+        restoreTokenForm && (next.kind === 'pick' || next.kind === 'prepare')
+          ? { kind: 'token', reconnect: false, error: null }
+          : next
+      )
     },
     [bot, teamId]
   )
@@ -301,9 +307,9 @@ export function useBotSlackSetup(
     const mount = mounted.current
     if (mount && !mount.started) {
       mount.started = true
-      void start()
+      void start(undefined, undefined, returningToTokenForm)
     }
-  }, [start])
+  }, [start, returningToTokenForm])
 
   const pasteToken = useCallback(
     (lapsed?: string, mine?: boolean) =>
