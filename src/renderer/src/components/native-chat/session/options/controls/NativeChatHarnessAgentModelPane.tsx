@@ -42,11 +42,12 @@ export function NativeChatHarnessAgentModelPane({
   search?: AgentLaunchSetupSearch
   onSearchQueryChange?: (query: string) => void
   searchSlot?: HTMLElement | null
+  /** Resolves false when the pick is refused; the picker then stays open. */
   onCommit: (
     agent: TuiAgent,
     options: Record<string, string> | undefined,
     modelLabel?: string
-  ) => void
+  ) => Promise<boolean>
   onClose: () => void
 }): ReactNode {
   const stagedSeed = useMemo(() => stagedDraftForEntry(entry, staged), [entry, staged])
@@ -81,17 +82,21 @@ export function NativeChatHarnessAgentModelPane({
     }
     if (live) {
       live.apply(chatDraft)
-    } else {
-      const choices = agentPickerEffectiveChoices(entry, chatDraft)
-      const model =
-        typeof choices.model === 'string' && entry.catalog && 'models' in entry.catalog
-          ? entry.catalog.models.find((candidate) => candidate.id === choices.model)
-          : undefined
-      onCommit(entry.agent, switchOptionsFromChoices(choices), model?.label)
+      if (close) {
+        onClose()
+      }
+      return
     }
-    if (close) {
-      onClose()
-    }
+    const choices = agentPickerEffectiveChoices(entry, chatDraft)
+    const model =
+      typeof choices.model === 'string' && entry.catalog && 'models' in entry.catalog
+        ? entry.catalog.models.find((candidate) => candidate.id === choices.model)
+        : undefined
+    void onCommit(entry.agent, switchOptionsFromChoices(choices), model?.label).then((ok) => {
+      if (ok && close) {
+        onClose()
+      }
+    })
   }
   return (
     <AgentLaunchSetupPanel

@@ -125,7 +125,15 @@ function HarnessSwitcherBody({
     ...inlineOptions.filter((row) => row.category !== 'thought_level')
   ]
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
-  const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
+  // Setting the running agent's model or effort is also a pick of that agent: it drops another pick.
+  const setLiveOption: typeof onSetOption = (row, value) => {
+    if (harnessSwitch.pendingSwitch && (row.id === model.id || row.id === 'effort')) {
+      onNotePick()
+      void harnessSwitch.switchTo(harnessSwitch.activeAgent)
+    }
+    onSetOption(row, value)
+  }
+  const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, setLiveOption)
   const searchResults = useMemo(
     () => ({ query: searchQuery, setups: searchAgentPickerModels(chatEntries, searchQuery) }),
     [chatEntries, searchQuery]
@@ -149,26 +157,32 @@ function HarnessSwitcherBody({
     onPick: (result, close) => {
       onNotePick()
       const picked = switchOptionsFromChoices(result.choices) ?? {}
+      onSelectPane(result.entry.agent)
       if (result.entry.agent === harnessSwitch.activeAgent) {
-        // The live chat's own model and level are written in place; a staged switch stays staged.
+        // The live chat's own model and level are written in place, which drops another agent's pick.
         const effort = options.find((option) => option.id === 'effort')
         if (picked.model) {
-          onSetOption(model, picked.model)
+          setLiveOption(model, picked.model)
         }
         if (picked.effort && effort) {
-          onSetOption(effort, picked.effort)
+          setLiveOption(effort, picked.effort)
         }
-      } else {
-        // A search pick edits the staged choices rather than replacing them.
-        const staged = stagedHarnessSwitchOptions(result.entry.agent, harnessSwitch)
-        void harnessSwitch
-          .switchTo(result.entry.agent, { ...staged, ...picked })
-          .then((ok) => ok || refused())
+        if (close) {
+          onClose()
+        }
+        return
       }
-      onSelectPane(result.entry.agent)
-      if (close) {
-        onClose()
-      }
+      // A search pick edits the saved choices rather than replacing them; a refusal keeps it open.
+      const staged = stagedHarnessSwitchOptions(result.entry.agent, harnessSwitch)
+      void harnessSwitch
+        .switchTo(result.entry.agent, { ...staged, ...picked }, result.model.label)
+        .then((ok) => {
+          if (!ok) {
+            refused()
+          } else if (close) {
+            onClose()
+          }
+        })
     },
     onPickAgent: (entry, close) => {
       selectRailAgent(entry.agent)
@@ -213,7 +227,7 @@ function HarnessSwitcherBody({
                 readOnly={!model.settable}
                 readOnlyReason={modelReason}
                 busy={pendingIds.has(model.id) || harnessSwitch.switching}
-                onSelect={(value) => onSetOption(model, value)}
+                onSelect={(value) => setLiveOption(model, value)}
                 cliUpdate={cliUpdate}
                 placeholder={t('agentPicker.searchAgentModels', 'Search {{agent}} models…', {
                   agent: activeAgentLabel
@@ -249,7 +263,7 @@ function HarnessSwitcherBody({
                   pendingIds={pendingIds}
                   divided={false}
                   layout="inline"
-                  onSet={onSetOption}
+                  onSet={setLiveOption}
                   onAction={onAction}
                 />
               </div>
@@ -260,7 +274,7 @@ function HarnessSwitcherBody({
               options={extraOptions}
               shownReason={model.settable ? null : modelReason}
               pendingIds={pendingIds}
-              onSet={onSetOption}
+              onSet={setLiveOption}
               onAction={onAction}
             />
           ) : null}
@@ -276,9 +290,9 @@ function HarnessSwitcherBody({
           search={search}
           searchSlot={railPane.searchSlot}
           onSearchQueryChange={setSearchQuery}
-          onCommit={(agent, nextOptions) => {
+          onCommit={(agent, nextOptions, modelLabel) => {
             onNotePick()
-            void harnessSwitch.switchTo(agent, nextOptions)
+            return harnessSwitch.switchTo(agent, nextOptions, modelLabel)
           }}
           onClose={onClose}
         />
@@ -288,7 +302,7 @@ function HarnessSwitcherBody({
           options={extraOptions}
           shownReason={null}
           pendingIds={pendingIds}
-          onSet={onSetOption}
+          onSet={setLiveOption}
           onAction={onAction}
         />
       ) : null}

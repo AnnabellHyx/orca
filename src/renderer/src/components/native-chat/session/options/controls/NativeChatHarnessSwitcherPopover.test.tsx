@@ -77,10 +77,16 @@ function Harness({
   onSwitch = noop,
   entries = ENTRIES,
   options = NO_OPTIONS,
-  setOption
+  setOption,
+  picked = null,
+  accept = true
 }: {
   onCommitRows: (rows: string) => void
-  onSwitch?: (agent: string) => void
+  onSwitch?: (agent: string, options?: Readonly<Record<string, string>>) => void
+  /** A saved pick of another agent, as the composer reports it. */
+  picked?: NativeChatHarnessSwitchControl['pendingSwitch']
+  /** False: the host refuses every switch. */
+  accept?: boolean
   entries?: AgentPickerEntry[]
   options?: SessionOptionDescriptor[]
   setOption?: SessionOptionsSurface['setOption']
@@ -97,13 +103,16 @@ function Harness({
   }
   const harnessSwitch: NativeChatHarnessSwitchControl = {
     activeAgent: state.agent,
-    selectedAgent: state.agent,
-    pendingSwitch: null,
+    selectedAgent: picked?.agent ?? state.agent,
+    pendingSwitch: picked,
     switching: false,
     entries,
     // An idle chat switches at once, before the new session reports its options.
-    switchTo: async (agent) => {
-      onSwitch(agent)
+    switchTo: async (agent, switchOptions) => {
+      onSwitch(agent, switchOptions)
+      if (!accept) {
+        return false
+      }
       setState({ agent, snapshot: [modelOption('', [])] })
       return true
     }
@@ -190,7 +199,7 @@ it('picks the highlighted cross-agent search result with Enter', async () => {
   await act(async () => {
     fireEvent.keyDown(search, { key: 'Enter' })
   })
-  expect(onSwitch).toHaveBeenCalledWith('codex')
+  expect(onSwitch).toHaveBeenCalledWith('codex', { model: 'GPT-6.1 Terra' })
 })
 
 it('opens on a fixed-size loading frame, never a stand-in list, until the models load', () => {
@@ -249,4 +258,80 @@ it('returns a live option to the host value when the host refuses the write', as
     refuse(new Error('refused'))
   })
   expect(screen.getByRole('button', { name: /Fast/ }).getAttribute('data-state')).toBe('off')
+})
+
+it("reopens on the saved pick of another agent, not that agent's default", () => {
+  const commits: string[] = []
+  render(
+    <Harness
+      onCommitRows={(rows) => commits.push(rows)}
+      picked={{ agent: 'codex', model: 'GPT-6.2-Sol' }}
+    />
+  )
+  expect(commitOf(commits.at(-1) ?? '').rows).toBe(MODELS.codex.join('|'))
+  expect(commitOf(commits.at(-1) ?? '').highlighted).toBe('GPT-6.2-Sol')
+})
+
+it("drops another agent's pick when the running agent's model is picked", async () => {
+  const onSwitch = vi.fn()
+  const setOption = vi.fn(async () => ({ ok: true as const, snapshot: [] }))
+  render(
+    <Harness
+      onCommitRows={noop}
+      onSwitch={onSwitch}
+      setOption={setOption}
+      picked={{ agent: 'codex', model: 'GPT-6.2-Sol' }}
+    />
+  )
+  const search = screen.getByPlaceholderText('Search all models and agents…')
+  await act(async () => {
+    fireEvent.change(search, { target: { value: 'Opus 5.5' } })
+  })
+  await act(async () => {
+    fireEvent.keyDown(search, { key: 'Enter' })
+  })
+  expect(onSwitch).toHaveBeenCalledWith('claude', undefined)
+  expect(setOption).toHaveBeenCalledWith('model', 'Opus 5.5')
+})
+
+it('keeps the picker open when the host refuses a pick', async () => {
+  const onSwitch = vi.fn()
+  render(<Harness onCommitRows={noop} onSwitch={onSwitch} accept={false} />)
+  const search = screen.getByPlaceholderText('Search all models and agents…')
+  await act(async () => {
+    fireEvent.change(search, { target: { value: 'GPT-6.1 Terra' } })
+  })
+  await act(async () => {
+    fireEvent.keyDown(search, { key: 'Enter' })
+  })
+  expect(onSwitch).toHaveBeenCalledWith('codex', { model: 'GPT-6.1 Terra' })
+  expect(document.querySelector('[data-agent-launch-picker]')).not.toBeNull()
+})
+
+it("keeps another agent's pick when only the running agent's speed changes", async () => {
+  const onSwitch = vi.fn()
+  const setOption = vi.fn(async () => ({ ok: true as const, snapshot: [] }))
+  const fast: SessionOptionDescriptor = {
+    id: 'fastMode',
+    label: 'Fast',
+    transport: 'agent-session',
+    settable: true,
+    valueSource: 'reported',
+    kind: { type: 'boolean', currentValue: false }
+  }
+  render(
+    <Harness
+      onCommitRows={noop}
+      onSwitch={onSwitch}
+      setOption={setOption}
+      entries={[]}
+      options={[fast]}
+      picked={{ agent: 'codex', model: 'GPT-6.2-Sol' }}
+    />
+  )
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Fast/ }))
+  })
+  expect(setOption).toHaveBeenCalledWith('fastMode', true)
+  expect(onSwitch).not.toHaveBeenCalled()
 })
