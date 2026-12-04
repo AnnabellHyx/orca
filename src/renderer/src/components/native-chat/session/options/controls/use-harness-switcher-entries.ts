@@ -77,7 +77,12 @@ export function useHarnessSwitcherEntries(
         : undefined,
     [observation.model]
   )
-  const cacheKey = harnessSwitch.worktreeId ?? JSON.stringify(detectionTarget ?? null)
+  // Why the target: one worktree ID can name workspaces on two hosts with different agents.
+  const cacheKey = JSON.stringify([
+    harnessSwitch.target ?? null,
+    harnessSwitch.worktreeId ?? null,
+    detectionTarget ?? null
+  ])
   const settled = observation.model.state === 'settled'
   const entries = useMemo(
     () => withLastShownEntries(settled ? observedEntries : [], lastShownEntriesFor(cacheKey)),

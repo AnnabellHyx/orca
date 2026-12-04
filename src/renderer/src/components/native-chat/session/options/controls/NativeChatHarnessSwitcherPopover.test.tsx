@@ -185,7 +185,7 @@ it('picks the highlighted cross-agent search result with Enter', async () => {
   await act(async () => {
     fireEvent.change(search, { target: { value: 'GPT-6.1 Terra' } })
   })
-  expect(screen.getByRole('option', { name: /GPT-6\.1 Terra.*Codex/ })).toBeTruthy()
+  expect(screen.getByRole('option', { name: /GPT.*6\.1 Terra.*Codex/ })).toBeTruthy()
 
   await act(async () => {
     fireEvent.keyDown(search, { key: 'Enter' })

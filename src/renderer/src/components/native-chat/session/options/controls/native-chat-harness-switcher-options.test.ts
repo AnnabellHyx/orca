@@ -60,19 +60,22 @@ it('switches once per pick: picking the agent it already switched to calls nothi
     'codex',
     { activeAgent: 'claude', selectedAgent: 'claude', switching: false, switchTo },
     entries,
-    notePick
+    notePick,
+    () => {}
   )
   commitHarnessRailPick(
     'codex',
     { activeAgent: 'claude', selectedAgent: 'codex', switching: false, switchTo },
     entries,
-    notePick
+    notePick,
+    () => {}
   )
   commitHarnessRailPick(
     'codex',
     { activeAgent: 'codex', selectedAgent: 'codex', switching: false, switchTo },
     entries,
-    notePick
+    notePick,
+    () => {}
   )
   expect(switchTo.mock.calls).toEqual([['codex', { model: 'gpt-6.2-sol' }]])
   expect(notePick).toHaveBeenCalledTimes(1)

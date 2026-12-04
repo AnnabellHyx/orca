@@ -13,6 +13,8 @@ import type { AgentLaunchSetupSearch } from '../../../../agent/agent-picker-sear
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
+import { agentPickerModels } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-catalog'
+import { searchAgentPickerModels } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type {
   SessionOptionDescriptor,
   SessionOptionsCliUpdate,
@@ -100,6 +102,21 @@ function HarnessSwitcherBody({
     ? (chatEntries.find((entry) => entry.agent === currentPaneAgent) ?? null)
     : null
   const showingLiveActive = currentPaneAgent === harnessSwitch.activeAgent
+  // The live chat lists its session's own models while the launch catalog has none or needs a CLI update.
+  const liveFromSession =
+    showingLiveActive &&
+    model.kind.type === 'select' &&
+    (Boolean(cliUpdate) || !paneEntry || agentPickerModels(paneEntry).length === 0)
+  const refused = () => {
+    if (isTuiAgent(harnessSwitch.selectedAgent)) {
+      onSelectPane(harnessSwitch.selectedAgent)
+    }
+  }
+  const selectRailAgent = (next: TuiAgent) => {
+    setSearchQuery('')
+    onSelectPane(next)
+    commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick, refused)
+  }
   const opening = useHarnessSwitcherOpening(Boolean(pending) || catalogUnread(paneEntry))
   const inlineOptions = options.filter(isInlineHarnessOptionRow)
   const extraOptions = options.filter((row) => !isInlineHarnessOptionRow(row))
@@ -109,12 +126,14 @@ function HarnessSwitcherBody({
   ]
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
   const liveModelPane = liveHarnessModelPane(activeTuiAgent, model, options, onSetOption)
-  const matchingAgents = useMemo(
-    () => matchingHarnessSearchAgents(chatEntries, searchQuery),
+  const searchResults = useMemo(
+    () => ({ query: searchQuery, setups: searchAgentPickerModels(chatEntries, searchQuery) }),
     [chatEntries, searchQuery]
   )
+  const matchingAgents = matchingHarnessSearchAgents(chatEntries, searchQuery, searchResults.setups)
   const search: AgentLaunchSetupSearch = {
     entries: chatEntries,
+    results: searchResults,
     modelsOnly: true,
     current: isTuiAgent(harnessSwitch.selectedAgent)
       ? {
@@ -129,15 +148,30 @@ function HarnessSwitcherBody({
       : undefined,
     onPick: (result, close) => {
       onNotePick()
-      void harnessSwitch.switchTo(result.entry.agent, switchOptionsFromChoices(result.choices))
+      const picked = switchOptionsFromChoices(result.choices) ?? {}
+      if (result.entry.agent === harnessSwitch.activeAgent) {
+        // The live chat's own model and level are written in place; a staged switch stays staged.
+        const effort = options.find((option) => option.id === 'effort')
+        if (picked.model) {
+          onSetOption(model, picked.model)
+        }
+        if (picked.effort && effort) {
+          onSetOption(effort, picked.effort)
+        }
+      } else {
+        // A search pick edits the staged choices rather than replacing them.
+        const staged = stagedHarnessSwitchOptions(result.entry.agent, harnessSwitch)
+        void harnessSwitch
+          .switchTo(result.entry.agent, { ...staged, ...picked })
+          .then((ok) => ok || refused())
+      }
       onSelectPane(result.entry.agent)
       if (close) {
         onClose()
       }
     },
     onPickAgent: (entry, close) => {
-      onSelectPane(entry.agent)
-      commitHarnessRailPick(entry.agent, harnessSwitch, chatEntries, onNotePick)
+      selectRailAgent(entry.agent)
       if (close) {
         onClose()
       }
@@ -165,14 +199,11 @@ function HarnessSwitcherBody({
           pane={currentPaneAgent}
           matchingAgents={matchingAgents}
           searchRef={railPane.searchRef}
-          onSelect={(next) => {
-            onSelectPane(next)
-            commitHarnessRailPick(next, harnessSwitch, chatEntries, onNotePick)
-          }}
+          onSelect={selectRailAgent}
           paneRef={railPane.paneRef}
         />
       ) : null}
-      {!paneEntry ? (
+      {!paneEntry || liveFromSession ? (
         <>
           {frame(
             model.kind.type === 'select' && !model.action ? (

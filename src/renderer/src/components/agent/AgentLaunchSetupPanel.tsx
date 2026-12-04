@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useRef, useState, type ReactNode, type Ref } from 'react'
 import { AgentLaunchTextModelDefault } from './AgentLaunchTextModelDefault'
 import { AgentPickerModelRow } from './AgentPickerModelRow'
@@ -10,6 +11,7 @@ import { AgentLaunchInstallPrompt } from './AgentLaunchInstallPrompt'
 import { AgentLaunchSetupSearchInput } from './AgentLaunchSetupSearchInput'
 import { AgentPickerCatalogStatus } from './AgentPickerCatalogStatus'
 import {
+  agentLaunchSearchResults,
   AgentPickerChoiceRows,
   AgentPickerSearchResults,
   choiceMatches,
@@ -29,10 +31,7 @@ import {
   type AgentPickerEdit
 } from '../../../../shared/agent-launch/picker/agent-launch-picker-edits'
 import { agentPickerCatalogAuthoritative } from '../../../../shared/agent-launch/picker/agent-launch-picker-authority'
-import {
-  filterAgentPickerEntries,
-  searchAgentPickerModels
-} from '../../../../shared/agent-launch/picker/agent-launch-picker-search'
+import { filterAgentPickerEntries } from '../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type {
   AgentPickerDraft,
   AgentPickerEntry,
@@ -59,6 +58,8 @@ export type AgentLaunchSetupPanelProps = {
   /** A surface can name its cross-agent search without changing normal model pickers. */
   searchPlaceholder?: string
   onSearchQueryChange?: (query: string) => void
+  /** Where the search renders: the picker-wide bar above the rail, rather than inside the pane. */
+  searchSlot?: HTMLElement | null
   /** Select mode's bottom section, under the effort row. */
   children?: ReactNode
   /** Frames search and models, e.g. beside the agent rail; the rows under them stay full width. */
@@ -83,6 +84,7 @@ export function AgentLaunchSetupPanel({
   search,
   searchPlaceholder,
   onSearchQueryChange,
+  searchSlot,
   children,
   frame = unframed
 }: AgentLaunchSetupPanelProps) {
@@ -118,7 +120,7 @@ export function AgentLaunchSetupPanel({
     state
   const installed = entry.surfaces.length > 0
   const searching = Boolean(search && modelQuery.trim())
-  const results = searching && search ? searchAgentPickerModels(search.entries, modelQuery) : []
+  const results = searching && search ? agentLaunchSearchResults(search, modelQuery) : []
   const agentResults =
     searching && search && !search.modelsOnly
       ? filterAgentPickerEntries(search.entries, modelQuery).filter(
@@ -204,6 +206,7 @@ export function AgentLaunchSetupPanel({
         searchPlaceholder ??
         t('agentPicker.searchAgentModels', 'Search {{agent}} models…', { agent: entry.label })
       }
+      global={Boolean(searchSlot)}
       searching={searching}
     />
   )
@@ -237,7 +240,7 @@ export function AgentLaunchSetupPanel({
     >
       {frame(
         <Command
-          surface="inline"
+          surface={searchSlot ? 'menu' : 'inline'}
           density="model"
           shouldFilter={!search}
           ref={modelList}
@@ -283,7 +286,7 @@ export function AgentLaunchSetupPanel({
             }
           }}
         >
-          {searchInput}
+          {searchSlot ? createPortal(searchInput, searchSlot) : searchInput}
           {!installed && !searching ? (
             <AgentLaunchInstallPrompt entry={entry} />
           ) : (

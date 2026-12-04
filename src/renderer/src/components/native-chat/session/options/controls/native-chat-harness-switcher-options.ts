@@ -15,7 +15,7 @@ import { agentLaunchSetupState } from '../../../../agent/agent-launch-setup-stat
 import { agentPickerEffectiveChoices } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-effective-choices'
 import {
   filterAgentPickerEntries,
-  searchAgentPickerModels
+  type AgentPickerSetup
 } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-search'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import type {
@@ -40,9 +40,11 @@ export function switchOptionsFromChoices(
   return Object.keys(result).length > 0 ? result : undefined
 }
 
+/** The rail's matching agents, from the same results the list shows (one search per keystroke). */
 export function matchingHarnessSearchAgents(
   entries: readonly AgentPickerEntry[],
-  query: string
+  query: string,
+  results: readonly AgentPickerSetup[]
 ): string[] | undefined {
   if (!query.trim()) {
     return undefined
@@ -50,7 +52,7 @@ export function matchingHarnessSearchAgents(
   return [
     ...new Set([
       ...filterAgentPickerEntries(entries, query).map((entry) => entry.agent),
-      ...searchAgentPickerModels(entries, query).map((result) => result.entry.agent)
+      ...results.map((result) => result.entry.agent)
     ])
   ]
 }
@@ -108,7 +110,9 @@ export function commitHarnessRailPick(
     'activeAgent' | 'selectedAgent' | 'switching' | 'switchTo'
   >,
   entries: readonly AgentPickerEntry[],
-  onNotePick: () => void
+  onNotePick: () => void,
+  /** The host refused or couldn't take the switch; the rail goes back to the selected agent. */
+  onRefused: () => void
 ): void {
   const pick = harnessRailPick(
     next,
@@ -119,7 +123,7 @@ export function commitHarnessRailPick(
   )
   if (pick) {
     onNotePick()
-    void harnessSwitch.switchTo(pick.agent, pick.options)
+    void harnessSwitch.switchTo(pick.agent, pick.options).then((ok) => ok || onRefused())
   }
 }
 
