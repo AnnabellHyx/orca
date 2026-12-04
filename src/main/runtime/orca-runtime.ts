@@ -90,6 +90,9 @@ class OrcaRuntimeService extends OrcaRuntimeWithRelayHostNotices {
     botGroupRemote.remoteRoomMailArrived(botGroups.runtimeBotGroups(this), groupId)
   }
 
+  flushBotStore = () =>
+    this.store?.flushPendingOrThrowAsync?.({ drainToStableGeneration: false }) ?? Promise.resolve()
+
   // Runs only when a bot is deleted, before its workspace goes.
   protected override async leaveBotGroups(botId: string): Promise<void> {
     const { forgetPairedServerAsksOf } =

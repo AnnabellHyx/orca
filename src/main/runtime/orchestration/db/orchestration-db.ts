@@ -153,6 +153,9 @@ class OrchestrationDbCore {
         ON peer_questions_out(conversation_id, COALESCE(thread_id, message_id), awaiting);
       CREATE INDEX IF NOT EXISTS idx_remote_run_links_run ON remote_run_links(run_id);
       CREATE INDEX IF NOT EXISTS idx_remote_placements_run ON remote_placements(run_id);
+      CREATE INDEX IF NOT EXISTS idx_remote_placements_creator_reserved
+        ON remote_placements(creator_orca_session_id)
+        WHERE state = 'reserved' AND creator_orca_session_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_worker_dispatches_agent_terminal_handle
         ON worker_dispatches(agent_terminal_handle) WHERE agent_terminal_handle IS NOT NULL;
       ${STARTING_WORKER_TERMINAL_INDEX_SQL};

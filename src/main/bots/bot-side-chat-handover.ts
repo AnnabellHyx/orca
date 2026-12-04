@@ -18,9 +18,7 @@ const EMPTY = { handedOver: false, targetSessionId: null, notified: false } as c
 const suppressedBotHandovers = new Map<string, number>()
 const itemNumbers = (items: readonly { number: number }[]) =>
   items.map((i) => i.number).sort((a, b) => a - b)
-
 export const isBotHandoverSuppressed = (botId: string): boolean => suppressedBotHandovers.has(botId)
-
 export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>): Promise<T> {
   suppressedBotHandovers.set(botId, (suppressedBotHandovers.get(botId) ?? 0) + 1)
   try {
@@ -30,7 +28,6 @@ export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>)
     void (n <= 0 ? suppressedBotHandovers.delete(botId) : suppressedBotHandovers.set(botId, n))
   }
 }
-
 export function prepareClosingBotSideChatHandover(
   host: StructuredAgentSessionHost,
   sessionId: string,
@@ -79,11 +76,11 @@ async function retargetChatBoundAutomations(
     const { chat: _drop, ...bot } = a.bot
     return [{ id: a.id, updates: { bot } }]
   })
-  if (entries.length) {
-    await rt
-      .updateAutomations?.(entries)
-      .catch((e: unknown) => console.warn('[bots] could not retarget side-chat automations', e))
-  }
+  await (entries.length
+    ? rt
+        .updateAutomations?.(entries)
+        .catch((e: unknown) => console.warn('[bots] retarget failed', e))
+    : undefined)
 }
 
 export async function handOverBotChatToHome(

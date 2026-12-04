@@ -56,6 +56,7 @@ export const handOverReplacedBotChatRuns = async (
   nextSessionId: string
 ): Promise<void> => {
   if (replaced && replaced !== nextSessionId) {
+    await runtime.flushBotStore?.()
     await finishBotChatHandover(runtime, bot, replaced, nextSessionId)
   }
 }

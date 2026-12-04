@@ -226,10 +226,19 @@ export async function deleteOrcaChat(
     return { outcome: 'refused', reason: 'workers' }
   }
   let committed: Commit = 'reopened'
+  let handover: Awaited<ReturnType<typeof handOverBotChatToHome>> | null = null
   for (let attempt = 0; attempt < STOP_ATTEMPTS && committed === 'reopened'; attempt++) {
     if (!(await stopChat(runtime, host, chat.records))) {
       return { outcome: 'refused', reason: 'unavailable' }
     }
+    handover = bot
+      ? await handOverBotChatToHome(runtime, bot, {
+          sessionIds: chat.records.map((r) => r.sessionId),
+          chatId: chat.root,
+          chatTitle,
+          reason: 'deleted'
+        })
+      : null
     committed = await commitChatDeletion(host, chat.root, chat.records)
   }
   if (committed !== 'forgotten') {
@@ -240,14 +249,6 @@ export async function deleteOrcaChat(
     runtime,
     chat.records.map((record) => `${ORCA_SESSION_ADDRESS_PREFIX}${record.sessionId}`)
   )
-  const handover = bot
-    ? await handOverBotChatToHome(runtime, bot, {
-        sessionIds: chat.records.map((r) => r.sessionId),
-        chatId: chat.root,
-        chatTitle,
-        reason: 'deleted'
-      })
-    : null
   for (const record of chat.records) {
     if (!handover?.handedOver) {
       retireChatRuns(runtime, record.sessionId)

@@ -50,7 +50,6 @@ export const collectCandidateOrcaIds = (sessionIds: readonly string[], chatId?: 
     )
   )
 ]
-
 function queryActiveDispatches(
   db: OrchestrationDb,
   col: 'run_id' | 'creator_orca_session_id',
@@ -145,7 +144,7 @@ export function readSideChatRuns(
   if (!hasActiveRuns && includeCreated && fromIds.length) {
     const q = sqlIn(fromIds.map((id) => `session:${id}`))
     const f = sqlIn(fromIds)
-    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM question_threads WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM tasks t CROSS JOIN remote_placements rp ON rp.task_id = t.id CROSS JOIN remote_run_links l ON l.conversation_id = rp.conversation_id WHERE t.status = 'dispatched' AND rp.creator_orca_session_id ${f.clause} AND rp.state = 'reserved' AND l.state = 'open' LIMIT 1`
+    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM question_threads WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_placements rp CROSS JOIN remote_run_links l ON l.conversation_id = rp.conversation_id WHERE rp.creator_orca_session_id ${f.clause} AND rp.state = 'reserved' AND rp.creator_orca_session_id IS NOT NULL AND l.state = 'open' LIMIT 1`
     hasActiveRuns =
       db.db.prepare(qSql).get(...q.args, ...q.args, ...q.args, ...f.args) !== undefined
   }
@@ -165,7 +164,6 @@ export async function readSideChatItems(
   const listed = store ? await store.openInChats(botId, ids, NOTICE_LIMIT).catch(() => null) : null
   return { items: listed?.items ?? [], totalItems: listed?.total ?? 0 }
 }
-
 const fmtItem = (x: BotItemRecord) => {
   const t = cleanInlineText(x.title, TITLE_MAX)
   const st = x.status === 'working' ? 'in progress' : x.status.replace('_', ' ')
@@ -191,7 +189,6 @@ export function formatSideChatWorkLines(
       : ''
   ].filter(Boolean)
 }
-
 export function botSideChatRoot(
   bot: Pick<Bot, 'chatSessionId'>,
   sessionId: string,
@@ -205,19 +202,18 @@ export function botSideChatRoot(
     ? null
     : root
 }
-
 export const hasUnreadSideChatNotice = (
   db: OrchestrationDb,
   target: OrcaSessionId,
   field: 'sideChatHandover' | 'sideChatFailure',
-  chatRoot: string
-): boolean =>
-  db.db
-    .prepare(
-      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
-    )
-    .get(formatOrcaSessionAddress(target), BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
-
+  root: string
+): boolean => {
+  const sql = `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
+  return (
+    db.db.prepare(sql).get(formatOrcaSessionAddress(target), BOT_SIDE_CHAT_NOTICE_SENDER, root) !==
+    undefined
+  )
+}
 export function postSideChatNotice(
   runtime: Pick<OrcaRuntimeService, 'getOrchestrationDb' | 'notifyMessageArrived'>,
   n: {
@@ -240,12 +236,10 @@ export function postSideChatNotice(
   })
   runtime.notifyMessageArrived?.(to, n.type)
 }
-
 export async function resolveBotHomeNoticeTarget(runtime: OrcaRuntimeService, bot: Bot) {
   const { botHomeMailSession } = await import('./bot-mail-chat')
   return toOrcaId(await botHomeMailSession(runtime, bot))
 }
-
 export async function isFailureUnrecovered(
   { sessionId, kind, id }: StructuredAgentSessionRequestFailure,
   err: ChatRequestError
@@ -260,17 +254,17 @@ export async function isFailureUnrecovered(
   if (err.kind !== 'usageLimitReached' || !isTurn) {
     return true
   }
-  const [state, disp] = host
-    ? await Promise.all([
-        host.readUsageLimitContinue(sessionId).catch(() => undefined),
-        host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
-      ])
-    : [undefined, 'ambiguous' as const]
-  const after = host?.readStatusSummary?.(sessionId)
+  if (!host) {
+    return false
+  }
+  const [state, disp] = await Promise.all([
+    host.readUsageLimitContinue(sessionId).catch(() => undefined),
+    host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
+  ])
+  const a = host.readStatusSummary?.(sessionId)
   return (
-    !rec(after) &&
+    !rec(a) &&
     disp === 'ended' &&
-    (state?.turnItemId === id ||
-      (!state && after?.status === 'idle' && after.turnOutcome === 'failure'))
+    (state?.turnItemId === id || (!state && a?.status === 'idle' && a.turnOutcome === 'failure'))
   )
 }
