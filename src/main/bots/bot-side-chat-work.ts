@@ -17,17 +17,16 @@ import type { BotItemRecord } from './bot-items-schema'
 
 const NOTICE_LIMIT = 10
 const TITLE_MAX = 80
-const sqlIn = (values: readonly string[]) =>
-  values.length <= 200
-    ? { clause: `IN (${values.map(() => '?').join(', ')})`, args: values }
-    : { clause: 'IN (SELECT value FROM json_each(?))', args: [JSON.stringify(values)] }
-const rowStr = (row: unknown, key: string): string | null => {
+const sqlIn = (v: readonly string[]) =>
+  v.length <= 200
+    ? { clause: `IN (${v.map(() => '?').join(', ')})`, args: v }
+    : { clause: 'IN (SELECT value FROM json_each(?))', args: [JSON.stringify(v)] }
+const rowStr = (row: unknown, key: string) => {
   const v = row && typeof row === 'object' ? Object.getOwnPropertyDescriptor(row, key)?.value : null
   return typeof v === 'string' ? v : null
 }
 const rowIds = (rows: unknown[], key: string) =>
   rows.map((r) => rowStr(r, key)).filter((v): v is string => v !== null)
-export type ActiveDispatchSummary = { id: string; runId: string | null; title: string | null }
 export const toOrcaId = (id: string | null | undefined): OrcaSessionId | null =>
   id && isOrcaSessionId(id) ? canonicalOrcaSessionId(id) : null
 export const resolveChatRoot = (id: string) => toOrcaId(id) ?? id
@@ -43,10 +42,10 @@ export function sideChatNames(chatId: string, title: string | null | undefined) 
     subject: short ? `"${short}"` : chatId.slice(0, 8)
   }
 }
-export const collectCandidateOrcaIds = (sessionIds: readonly string[], chatId?: string) => [
+export const collectCandidateOrcaIds = (ids: readonly string[], chatId?: string) => [
   ...new Set(
-    (chatId ? [...sessionIds, chatId] : sessionIds).flatMap((raw) =>
-      isOrcaSessionId(raw) ? [canonicalOrcaSessionId(raw), raw] : []
+    (chatId ? [...ids, chatId] : ids).flatMap((r) =>
+      isOrcaSessionId(r) ? [canonicalOrcaSessionId(r), r] : []
     )
   )
 ]
@@ -54,17 +53,15 @@ function queryActiveDispatches(
   db: OrchestrationDb,
   col: 'run_id' | 'creator_orca_session_id',
   values: readonly string[]
-): ActiveDispatchSummary[] {
+) {
   if (!values.length) {
     return []
   }
   const { clause, args } = sqlIn(values)
-  const local =
-    col === 'creator_orca_session_id'
-      ? `d.creator_orca_session_id ${clause} AND d.creator_orca_session_id IS NOT NULL AND +d.status IN ('pending', 'dispatched')`
-      : `d.run_id ${clause} AND d.status IN ('pending', 'dispatched')`
+  const nn = (a: string) =>
+    col === 'creator_orca_session_id' ? ` AND ${a}.creator_orca_session_id IS NOT NULL` : ''
   const title = `COALESCE(NULLIF(TRIM(t.display_name), ''), NULLIF(TRIM(t.task_title), ''))`
-  const sql = `SELECT d.id AS id, d.run_id AS run_id, ${title} AS title FROM dispatch_contexts d LEFT JOIN tasks t ON t.id = d.task_id AND t.run_id = d.run_id WHERE ${local} UNION ALL SELECT rd.dispatch_id AS id, rd.run_id AS run_id, ${title} AS title FROM remote_dispatches rd LEFT JOIN tasks t ON t.id = rd.task_id AND t.run_id = rd.run_id WHERE rd.${col} ${clause} AND rd.status IN ('pending', 'dispatched') AND rd.task_settled_here = 0 LIMIT ?`
+  const sql = `SELECT d.id AS id, d.run_id AS run_id, ${title} AS title FROM dispatch_contexts d LEFT JOIN tasks t ON t.id = d.task_id AND t.run_id = d.run_id WHERE d.${col} ${clause}${nn('d')} AND d.status IN ('pending', 'dispatched') UNION ALL SELECT rd.dispatch_id AS id, rd.run_id AS run_id, ${title} AS title FROM remote_dispatches rd LEFT JOIN tasks t ON t.id = rd.task_id AND t.run_id = rd.run_id WHERE rd.${col} ${clause}${nn('rd')} AND rd.status IN ('pending', 'dispatched') AND rd.task_settled_here = 0 LIMIT ?`
   return db.db
     .prepare(sql)
     .all(...args, ...args, NOTICE_LIMIT)
@@ -82,22 +79,22 @@ function queryActiveDispatches(
     })
 }
 
-/** Unbinds finished Runs still owned by `fromIds` so closed chats do not keep or clobber custody. */
+/** Unbinds finished Runs still owned by `from` so closed chats do not keep or clobber custody. */
 export function unbindFinishedRuns(
   db: OrchestrationDb,
-  runIds: readonly string[],
-  fromIds: readonly OrcaSessionId[]
-): void {
-  if (!runIds.length || !fromIds.length) {
+  ids: readonly string[],
+  from: readonly OrcaSessionId[]
+) {
+  if (!ids.length || !from.length) {
     return
   }
-  const runIn = sqlIn(runIds)
-  const fromIn = sqlIn(fromIds)
+  const r = sqlIn(ids)
+  const f = sqlIn(from)
   let changed: string[] = []
   db.db.exec('BEGIN IMMEDIATE')
   try {
-    const sql = `UPDATE runs SET coordinator_handle = NULL, coordinator_pane_key = NULL, coordinator_orca_session_id = NULL, coordinator_orca_session_id_generation = NULL, consumer_generation = consumer_generation + 1, updated_at = datetime('now') WHERE id ${runIn.clause} AND coordinator_orca_session_id ${fromIn.clause} RETURNING id`
-    changed = rowIds(db.db.prepare(sql).all(...runIn.args, ...fromIn.args), 'id').map((id) => {
+    const sql = `UPDATE runs SET coordinator_handle = NULL, coordinator_pane_key = NULL, coordinator_orca_session_id = NULL, coordinator_orca_session_id_generation = NULL, consumer_generation = consumer_generation + 1, updated_at = datetime('now') WHERE id ${r.clause} AND coordinator_orca_session_id ${f.clause} RETURNING id`
+    changed = rowIds(db.db.prepare(sql).all(...r.args, ...f.args), 'id').map((id) => {
       db.fenceUnacknowledgedMailboxDeliveries(`run:${id}`)
       return `run:${id}`
     })
@@ -107,21 +104,18 @@ export function unbindFinishedRuns(
     throw error
   }
   if (changed.length) {
-    const trafficAddresses = new Set(changed)
-    db.crewChanges.notify(Object.assign(new Set(['topology'] as const), { trafficAddresses }))
+    db.crewChanges.notify(
+      Object.assign(new Set(['topology'] as const), { trafficAddresses: new Set(changed) })
+    )
   }
 }
 
-export function readSideChatRuns(
-  db: OrchestrationDb,
-  fromIds: readonly OrcaSessionId[],
-  includeCreated = false
-) {
+export function readSideChatRuns(db: OrchestrationDb, from: readonly OrcaSessionId[], inc = false) {
   const bound = [
     ...new Set(
-      fromIds.flatMap((id) =>
+      from.flatMap((orcaSessionId) =>
         db
-          .runsBoundToCoordinator({ orcaSessionId: id, paneKey: null, terminalHandle: null })
+          .runsBoundToCoordinator({ orcaSessionId, paneKey: null, terminalHandle: null })
           .map((r) => r.id)
       )
     )
@@ -137,13 +131,13 @@ export function readSideChatRuns(
   const activeRunSet = new Set(runIds)
   const all = [
     ...queryActiveDispatches(db, 'run_id', runIds),
-    ...(includeCreated ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds) : [])
+    ...(inc ? queryActiveDispatches(db, 'creator_orca_session_id', from) : [])
   ]
   const workers = [...new Map(all.map((w) => [w.id, w])).values()].slice(0, NOTICE_LIMIT)
   let hasActiveRuns = Boolean(runIds.length || workers.length)
-  if (!hasActiveRuns && includeCreated && fromIds.length) {
-    const q = sqlIn(fromIds.map((id) => `session:${id}`))
-    const f = sqlIn(fromIds)
+  if (!hasActiveRuns && inc && from.length) {
+    const q = sqlIn(from.map((id) => `session:${id}`))
+    const f = sqlIn(from)
     const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM question_threads WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_placements rp CROSS JOIN remote_run_links l ON l.conversation_id = rp.conversation_id WHERE rp.creator_orca_session_id ${f.clause} AND rp.state = 'reserved' AND rp.creator_orca_session_id IS NOT NULL AND l.state = 'open' LIMIT 1`
     hasActiveRuns =
       db.db.prepare(qSql).get(...q.args, ...q.args, ...q.args, ...f.args) !== undefined
@@ -153,22 +147,20 @@ export function readSideChatRuns(
 }
 
 export async function readSideChatItems(
-  runtime: Pick<OrcaRuntimeService, 'botItems'>,
+  rt: Pick<OrcaRuntimeService, 'botItems'>,
   botId: string,
-  fromIds: readonly OrcaSessionId[],
+  from: readonly OrcaSessionId[],
   chatId: string,
-  includeItems = true
+  inc = true
 ) {
-  const store = includeItems ? await runtime.botItems?.existingStore?.().catch(() => null) : null
-  const ids = [...new Set([...fromIds, chatId])]
-  const listed = store ? await store.openInChats(botId, ids, NOTICE_LIMIT).catch(() => null) : null
+  const store = inc ? await rt.botItems?.existingStore?.().catch(() => null) : null
+  const listed = await store
+    ?.openInChats(botId, [...new Set([...from, chatId])], NOTICE_LIMIT)
+    .catch(() => null)
   return { items: listed?.items ?? [], totalItems: listed?.total ?? 0 }
 }
-const fmtItem = (x: BotItemRecord) => {
-  const t = cleanInlineText(x.title, TITLE_MAX)
-  const st = x.status === 'working' ? 'in progress' : x.status.replace('_', ' ')
-  return `#${x.number}${t ? ` "${t}"` : ''} (${st})`
-}
+const fmtItem = (x: BotItemRecord) =>
+  `#${x.number}${cleanInlineText(x.title, TITLE_MAX) ? ` "${cleanInlineText(x.title, TITLE_MAX)}"` : ''} (${x.status === 'working' ? 'in progress' : x.status.replace('_', ' ')})`
 export function formatSideChatWorkLines(
   i: Pick<ReturnType<typeof readSideChatRuns>, 'workers' | 'hasActiveRuns'> &
     Awaited<ReturnType<typeof readSideChatItems>> & {
@@ -204,18 +196,17 @@ export function botSideChatRoot(
 }
 export const hasUnreadSideChatNotice = (
   db: OrchestrationDb,
-  target: OrcaSessionId,
+  to: OrcaSessionId,
   field: 'sideChatHandover' | 'sideChatFailure',
   root: string
-): boolean => {
-  const sql = `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
-  return (
-    db.db.prepare(sql).get(formatOrcaSessionAddress(target), BOT_SIDE_CHAT_NOTICE_SENDER, root) !==
-    undefined
-  )
-}
+) =>
+  db.db
+    .prepare(
+      `SELECT 1 FROM messages WHERE to_handle = ? AND from_handle = ? AND read = 0 AND json_valid(payload) AND json_extract(payload, '$.${field}') = ? LIMIT 1`
+    )
+    .get(formatOrcaSessionAddress(to), BOT_SIDE_CHAT_NOTICE_SENDER, root) !== undefined
 export function postSideChatNotice(
-  runtime: Pick<OrcaRuntimeService, 'getOrchestrationDb' | 'notifyMessageArrived'>,
+  rt: Pick<OrcaRuntimeService, 'getOrchestrationDb' | 'notifyMessageArrived'>,
   n: {
     id: string
     target: OrcaSessionId
@@ -226,7 +217,7 @@ export function postSideChatNotice(
   }
 ): void {
   const to = formatOrcaSessionAddress(n.target)
-  runtime.getOrchestrationDb().insertMessage({
+  rt.getOrchestrationDb().insertMessage({
     ...n,
     from: BOT_SIDE_CHAT_NOTICE_SENDER,
     to,
@@ -234,12 +225,10 @@ export function postSideChatNotice(
     payload: JSON.stringify(n.payload),
     orcaAuthored: 'side-chat-notice'
   })
-  runtime.notifyMessageArrived?.(to, n.type)
+  rt.notifyMessageArrived?.(to, n.type)
 }
-export async function resolveBotHomeNoticeTarget(runtime: OrcaRuntimeService, bot: Bot) {
-  const { botHomeMailSession } = await import('./bot-mail-chat')
-  return toOrcaId(await botHomeMailSession(runtime, bot))
-}
+export const resolveBotHomeNoticeTarget = async (rt: OrcaRuntimeService, bot: Bot) =>
+  toOrcaId(await (await import('./bot-mail-chat')).botHomeMailSession(rt, bot))
 export async function isFailureUnrecovered(
   { sessionId, kind, id }: StructuredAgentSessionRequestFailure,
   err: ChatRequestError
@@ -247,21 +236,22 @@ export async function isFailureUnrecovered(
   const host = getStructuredAgentSessionHost()
   const isTurn = kind === 'turn'
   const rec = (s: ReturnType<NonNullable<typeof host>['readStatusSummary']>) =>
-    s?.status === 'working' || Boolean(isTurn && s?.turnOutcome === 'success')
+    s?.status === 'working' ||
+    s?.status === 'attention' ||
+    Boolean(isTurn && s?.turnOutcome === 'success')
   if (rec(host?.readStatusSummary?.(sessionId))) {
     return false
   }
   if (err.kind !== 'usageLimitReached' || !isTurn) {
     return true
   }
-  if (!host) {
-    return false
-  }
-  const [state, disp] = await Promise.all([
-    host.readUsageLimitContinue(sessionId).catch(() => undefined),
-    host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
-  ])
-  const a = host.readStatusSummary?.(sessionId)
+  const [state, disp] = host
+    ? await Promise.all([
+        host.readUsageLimitContinue(sessionId).catch(() => undefined),
+        host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
+      ])
+    : [undefined, 'ambiguous' as const]
+  const a = host?.readStatusSummary?.(sessionId)
   return (
     !rec(a) &&
     disp === 'ended' &&

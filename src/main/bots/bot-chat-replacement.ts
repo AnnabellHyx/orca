@@ -9,6 +9,7 @@ import {
 import { readAgentSessionRecordStore } from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
 import { retireChatRuns } from '../runtime/orchestration/db/runs/retired-coordinator-runs'
 import { botOfSession } from './bot-session-tabs'
+import { showBotSessionTab } from './bot-session-tab-show'
 import { handOverBotChatToHome } from './bot-side-chat-handover'
 
 type Closed = Pick<StructuredAgentSessionCloseOutcome, 'stopped' | 'reason'>
@@ -18,8 +19,8 @@ async function finishBotChatHandover(
   bot: Bot | null,
   sessionId: string,
   targetSessionId?: string
-): Promise<void> {
-  const handover = bot
+) {
+  const res = bot
     ? await handOverBotChatToHome(runtime, bot, {
         sessionIds: [sessionId],
         chatTitle: readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null,
@@ -27,7 +28,7 @@ async function finishBotChatHandover(
         ...(targetSessionId ? { targetSessionId } : {})
       })
     : null
-  if (!handover?.handedOver) {
+  if (!res?.handedOver) {
     retireChatRuns(runtime, sessionId)
   }
 }
@@ -49,16 +50,29 @@ export async function closeReplacedBotChat(
   return closed
 }
 
-export const handOverReplacedBotChatRuns = async (
+export async function handOverReplacedBotChatRuns(
   runtime: OrcaRuntimeService,
   bot: Bot,
   replaced: string | null,
-  nextSessionId: string
-): Promise<void> => {
-  if (replaced && replaced !== nextSessionId) {
-    await runtime.flushBotStore?.()
-    await finishBotChatHandover(runtime, bot, replaced, nextSessionId)
+  next: string
+) {
+  if (!replaced || replaced === next) {
+    return
   }
+  try {
+    await runtime.flushBotStore?.()
+  } catch (error) {
+    const store = readAgentSessionRecordStore()
+    const run = (fn: () => unknown) => Promise.resolve().then(fn)
+    await Promise.allSettled([
+      run(() => runtime.bots.setChatSession(bot.id, replaced)),
+      ...(!store || store.getRecord(replaced)
+        ? [run(() => showBotSessionTab(runtime, bot, replaced))]
+        : [])
+    ])
+    throw error
+  }
+  await finishBotChatHandover(runtime, bot, replaced, next)
 }
 
 export const runtimeBotChatReplacement = (runtime: OrcaRuntimeService) => ({

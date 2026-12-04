@@ -154,8 +154,11 @@ class OrchestrationDbCore {
       CREATE INDEX IF NOT EXISTS idx_remote_run_links_run ON remote_run_links(run_id);
       CREATE INDEX IF NOT EXISTS idx_remote_placements_run ON remote_placements(run_id);
       CREATE INDEX IF NOT EXISTS idx_remote_placements_creator_reserved
-        ON remote_placements(creator_orca_session_id)
-        WHERE state = 'reserved' AND creator_orca_session_id IS NOT NULL;
+        ON remote_placements(creator_orca_session_id) WHERE state = 'reserved' AND creator_orca_session_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_dispatch_creator_active
+        ON dispatch_contexts(creator_orca_session_id) WHERE status IN ('pending', 'dispatched') AND creator_orca_session_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_remote_dispatches_creator_active
+        ON remote_dispatches(creator_orca_session_id) WHERE status IN ('pending', 'dispatched') AND task_settled_here = 0 AND creator_orca_session_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_worker_dispatches_agent_terminal_handle
         ON worker_dispatches(agent_terminal_handle) WHERE agent_terminal_handle IS NOT NULL;
       ${STARTING_WORKER_TERMINAL_INDEX_SQL};

@@ -68,12 +68,8 @@ const makeBot = (chatSessionId: string = HOME, agent: 'codex' | 'claude' = 'code
   createdAt: 1,
   updatedAt: 1
 })
-
-function asRuntime(stub: unknown): OrcaRuntimeService {
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub providing only the runtime collaborators exercised by these invariants.
-  return stub as OrcaRuntimeService
-}
-
+// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub providing only the runtime collaborators exercised by these invariants.
+const asRuntime = (stub: unknown) => stub as OrcaRuntimeService
 const botRecord = (sessionId: string, conversationName?: string) =>
   agentSessionConversationView(
     agentSessionRecordFixture({
@@ -82,13 +78,11 @@ const botRecord = (sessionId: string, conversationName?: string) =>
       ...(conversationName ? { conversationName } : {})
     })
   )
-
-function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
-  return {
+// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
+const asyncItemsRemote = (store: BotItemsStore) =>
+  ({
     openInChats: async (b: string, c: readonly string[], l: number) => store.openInChats(b, c, l)
-  } as unknown as BotItemsRemote
-}
+  }) as unknown as BotItemsRemote
 
 function makeFakeHost(
   records: Map<string, ReturnType<typeof agentSessionConversationView>>,
@@ -173,6 +167,38 @@ function messagesFor(db: OrchestrationDb, sessionId: OrcaSessionId) {
   }[]
 }
 
+const attachRig = (
+  host: StructuredAgentSessionHost,
+  sessionId: OrcaSessionId,
+  threadId: string,
+  location: AgentSessionExecutionLocation
+) =>
+  host.attach(
+    QUEUED_RIG_CALLER,
+    hostTestAttachParams(null, {
+      envelope: {
+        sessionId,
+        clientOperationId: hostTestOperationId(),
+        expectedRuntimeFence: null,
+        payloadFingerprint: ''
+      },
+      providerHandle: { kind: 'codex', threadId },
+      location
+    })
+  )
+
+const createCoordRun = (
+  db: OrchestrationDb,
+  objective: string,
+  coordinatorOrcaSessionId: OrcaSessionId
+) =>
+  db.createRun({
+    objective,
+    coordinatorHandle: null,
+    coordinatorPaneKey: null,
+    coordinatorOrcaSessionId
+  })
+
 describe('bot side-chat close, delete, replace, and failure handover to Home Chat', () => {
   let rig: QueuedMessageTestRig | undefined
   let db: OrchestrationDb | undefined
@@ -213,30 +239,11 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       expect(host.collaboratorsForTests().sessions.get(SIDE)?.child?.phase).toBe('ready')
     )
     await rig.store.setUserConversationName(SIDE, 'Fix PR checks', 'rename')
-    expect(
-      await host.attach(
-        QUEUED_RIG_CALLER,
-        hostTestAttachParams(null, {
-          envelope: {
-            sessionId: HOME,
-            clientOperationId: hostTestOperationId(),
-            expectedRuntimeFence: null,
-            payloadFingerprint: ''
-          },
-          providerHandle: { kind: 'codex', threadId: 'thread-home' },
-          location: botLocation
-        })
-      )
-    ).toMatchObject({ ok: true })
+    expect(await attachRig(host, HOME, 'thread-home', botLocation)).toMatchObject({ ok: true })
     await host.setSessionTabVisibility(HOME, true)
 
     const bot = makeBot(HOME)
-    const run = db.createRun({
-      objective: 'side work',
-      coordinatorHandle: null,
-      coordinatorPaneKey: null,
-      coordinatorOrcaSessionId: SIDE
-    })
+    const run = createCoordRun(db, 'side work', SIDE)
     const task = db.createTask({ runId: run.id, spec: 'fix ci', taskTitle: 'Fix CI job' })
     const dispatch = db.createDispatchContext({
       taskId: task.id,
@@ -348,30 +355,13 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     await eventually(() =>
       expect(rig!.host.collaboratorsForTests().sessions.get(IDLE_SIDE)?.child?.phase).toBe('ready')
     )
-    expect(
-      await rig.host.attach(
-        QUEUED_RIG_CALLER,
-        hostTestAttachParams(null, {
-          envelope: {
-            sessionId: HOME,
-            clientOperationId: hostTestOperationId(),
-            expectedRuntimeFence: null,
-            payloadFingerprint: ''
-          },
-          providerHandle: { kind: 'codex', threadId: 'thread-home-quiet' },
-          location: botLocation
-        })
-      )
-    ).toMatchObject({ ok: true })
+    expect(await attachRig(rig.host, HOME, 'thread-home-quiet', botLocation)).toMatchObject({
+      ok: true
+    })
     await rig.host.setSessionTabVisibility(HOME, true)
 
     const bot = makeBot(HOME)
-    const finishedRun = db.createRun({
-      objective: 'already done',
-      coordinatorHandle: null,
-      coordinatorPaneKey: null,
-      coordinatorOrcaSessionId: IDLE_SIDE
-    })
+    const finishedRun = createCoordRun(db, 'already done', IDLE_SIDE)
     const finishedTask = db.createTask({ runId: finishedRun.id, spec: 'done work' })
     const finishedDispatch = db.createDispatchContext({
       taskId: finishedTask.id,
@@ -418,31 +408,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     // Case 2: non-bot user chat deletion still retires/unbinds its Runs as before.
     expect(
-      await rig.host.attach(
-        QUEUED_RIG_CALLER,
-        hostTestAttachParams(null, {
-          envelope: {
-            sessionId: OTHER_CHAT,
-            clientOperationId: hostTestOperationId(),
-            expectedRuntimeFence: null,
-            payloadFingerprint: ''
-          },
-          providerHandle: { kind: 'codex', threadId: 'thread-user-chat' },
-          location: {
-            executionHostId: LOCAL_EXECUTION_HOST_ID,
-            wslDistro: null,
-            workspaceId: 'regular-folder',
-            workspaceKind: 'folder'
-          }
-        })
-      )
+      await attachRig(rig.host, OTHER_CHAT, 'thread-user-chat', {
+        executionHostId: LOCAL_EXECUTION_HOST_ID,
+        wslDistro: null,
+        workspaceId: 'regular-folder',
+        workspaceKind: 'folder'
+      })
     ).toMatchObject({ ok: true })
-    const userRun = db.createRun({
-      objective: 'user work',
-      coordinatorHandle: null,
-      coordinatorPaneKey: null,
-      coordinatorOrcaSessionId: OTHER_CHAT
-    })
+    const userRun = createCoordRun(db, 'user work', OTHER_CHAT)
     expect(await deleteOrcaChat(runtime, OTHER_CHAT)).toEqual({ outcome: 'deleted' })
     expect(currentRunCoordinatorOrcaSessionId(db.getRun(userRun.id)!)).toBeNull()
   })
@@ -459,12 +432,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const { host } = makeFakeHost(records, { clearedFrom })
     setStructuredAgentSessionHost(host)
 
-    const sideRun = db.createRun({
-      objective: 'side close work',
-      coordinatorHandle: null,
-      coordinatorPaneKey: null,
-      coordinatorOrcaSessionId: SIDE
-    })
+    const sideRun = createCoordRun(db, 'side close work', SIDE)
     const sideTask = db.createTask({ runId: sideRun.id, spec: 'run checks' })
     db.createDispatchContext({
       taskId: sideTask.id,
@@ -475,6 +443,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
 
     const notified: [string, string][] = []
     let currentBot = bot
+    let failNextFlush = true
+    const publishedTabs: string[] = []
     const runtime = asRuntime({
       bots: {
         list: () => [currentBot],
@@ -482,6 +452,15 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
           currentBot = { ...currentBot, chatSessionId: sessionId }
           return currentBot
         }
+      },
+      flushBotStore: async () => {
+        if (failNextFlush) {
+          failNextFlush = false
+          throw new Error('disk full')
+        }
+      },
+      publishStructuredAgentSessionTab: async ({ sessionId }: { sessionId: string }) => {
+        publishedTabs.push(sessionId)
       },
       getOrchestrationDb: () => db!,
       lookAround: { botOfLook: () => null, botOfTidyUp: () => null },
@@ -523,6 +502,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       }
     })
 
+    // 2a. If flushing the new Home fails, bot.chatSessionId rolls back to old Home and Runs stay intact.
+    await expect(chats.reset(bot.id)).rejects.toThrow('disk full')
+    expect(currentBot.chatSessionId).toBe(HOME)
+    expect(publishedTabs).toContain(HOME)
+    expect(currentRunCoordinatorOrcaSessionId(db.getRun(sideRun.id)!)).toBe(HOME)
+    expect(await chats.ensure(bot.id)).toBe(HOME)
+
+    // 2b. Once flush succeeds, Home /new hands over active Runs from old Home to the new Home Chat.
     const nextHome = await chats.reset(bot.id)
     expect(isOrcaSessionId(nextHome)).toBe(true)
     if (!isOrcaSessionId(nextHome)) {
@@ -773,6 +760,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
           usageLimitState: undefined,
           usageLimitDisposition: 'ended' as const,
           statusSummary: { status: 'working' as const }
+        }
+      ],
+      [
+        'turn-quota-attention',
+        {
+          usageLimitState: undefined,
+          usageLimitDisposition: 'ended' as const,
+          statusSummary: { status: 'attention' as const }
         }
       ]
     ] as const) {
