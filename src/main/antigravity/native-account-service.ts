@@ -28,7 +28,7 @@ export type { AntigravityLaunchRestore }
 
 export type AntigravityCredentialBackend = {
   parse?(contents: string): AntigravityNativeCredential
-  read(): Promise<AntigravityNativeCredential | null>
+  read(signal?: AbortSignal): Promise<AntigravityNativeCredential | null>
   write(contents: string, expected: string | null): Promise<void>
   /** Only where `read` can raise a keychain dialog (macOS): what Orca can learn without one. */
   readWithoutPrompt?(): Promise<AntigravityQuietRead>
@@ -95,15 +95,24 @@ export class AntigravityAccountService {
   /** Runs a prompt-free usage read/cache operation inside this service's non-prompting queue. */
   runPromptFreeUsageOp<T>(
     operation: (deps: AntigravityUsageReadDeps, persistVerified: boolean) => Promise<T>,
-    duringPrompt: 'parallel' | 'skip' = 'skip'
+    duringPrompt: 'parallel' | 'skip' = 'skip',
+    signal?: AbortSignal
   ): Promise<T | undefined> {
+    if (signal?.aborted) {
+      return Promise.resolve(undefined)
+    }
     if (this.prompting > 0) {
       if (duringPrompt === 'skip') {
         return Promise.resolve(undefined)
       }
       return operation(this.usageReadDeps(), false)
     }
-    return this.serialize(() => operation(this.usageReadDeps(), true), false)
+    return this.serialize(async () => {
+      if (signal?.aborted) {
+        return undefined
+      }
+      return operation(this.usageReadDeps(), true)
+    }, false)
   }
 
   private usageReadDeps(): AntigravityUsageReadDeps {
