@@ -19,13 +19,10 @@ async function finishBotChatHandover(
   sessionId: string,
   targetSessionId?: string
 ): Promise<void> {
-  const chatTitle = bot
-    ? (readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null)
-    : null
   const handover = bot
     ? await handOverBotChatToHome(runtime, bot, {
         sessionIds: [sessionId],
-        chatTitle,
+        chatTitle: readAgentSessionRecordStore()?.getRecord(sessionId)?.conversationName ?? null,
         reason: targetSessionId ? 'replaced' : 'closed',
         ...(targetSessionId ? { targetSessionId } : {})
       })
@@ -52,7 +49,6 @@ export async function closeReplacedBotChat(
   return closed
 }
 
-/** After `/new` or an agent change saves the new Home Chat, hand the old Home's Runs over to it. */
 export const handOverReplacedBotChatRuns = async (
   runtime: OrcaRuntimeService,
   bot: Bot,

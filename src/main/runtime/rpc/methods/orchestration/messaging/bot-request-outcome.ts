@@ -12,6 +12,7 @@ import {
 } from '../../../../../bots/bot-request-view'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { botOfSession } from '../../../../../bots/bot-session-tabs'
+import { readAgentSessionFailureFact } from '../../../../../../shared/agent-session/failures/agent-session-failure'
 import { notifySideChatTurnFailure } from '../../../../../bots/bot-side-chat-handover'
 import { runtimeBotGroups } from '../../../../../bots/bot-group-runtime'
 import { awaitsAnswer } from '../../../../../bots/bot-request-policy'
@@ -189,7 +190,12 @@ export async function settleBotRequestFailure(
     reason,
     refusedSend: failure.kind === 'refused-send'
   })
-  await notifySideChatTurnFailure(runtime, bot, failure, { error, why, reason })
+  if (
+    failure.kind !== 'refused-send' ||
+    readAgentSessionFailureFact(submission?.rejection)?.neverReachedAgent !== true
+  ) {
+    await notifySideChatTurnFailure(runtime, bot, failure, { error, why, reason })
+  }
 }
 
 /** The open requests a send never handed to its agent carried each get their one notice. A sender

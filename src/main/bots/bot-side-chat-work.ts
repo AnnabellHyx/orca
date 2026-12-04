@@ -40,15 +40,13 @@ export function sideChatNames(chatId: string, title: string | null | undefined) 
     subject: short ? `"${short}"` : chatId.slice(0, 8)
   }
 }
-export function collectCandidateOrcaIds(sessionIds: readonly string[], chatId?: string) {
-  const ids = new Set<OrcaSessionId>()
-  for (const raw of chatId ? [...sessionIds, chatId] : sessionIds) {
-    if (isOrcaSessionId(raw)) {
-      ids.add(canonicalOrcaSessionId(raw)).add(raw)
-    }
-  }
-  return [...ids]
-}
+export const collectCandidateOrcaIds = (sessionIds: readonly string[], chatId?: string) => [
+  ...new Set(
+    (chatId ? [...sessionIds, chatId] : sessionIds).flatMap((raw) =>
+      isOrcaSessionId(raw) ? [canonicalOrcaSessionId(raw), raw] : []
+    )
+  )
+]
 
 function queryActiveDispatches(
   db: OrchestrationDb,
@@ -93,22 +91,22 @@ export function unbindFinishedRuns(
   }
   const runIn = sqlIn(runIds)
   const fromIn = sqlIn(fromIds)
-  const changed = new Set<string>()
+  let changed: string[] = []
   db.db.exec('BEGIN IMMEDIATE')
   try {
     const sql = `UPDATE runs SET coordinator_handle = NULL, coordinator_pane_key = NULL, coordinator_orca_session_id = NULL, coordinator_orca_session_id_generation = NULL, consumer_generation = consumer_generation + 1, updated_at = datetime('now') WHERE id ${runIn.clause} AND coordinator_orca_session_id ${fromIn.clause} RETURNING id`
-    for (const id of rowIds(db.db.prepare(sql).all(...runIn.args, ...fromIn.args), 'id')) {
+    changed = rowIds(db.db.prepare(sql).all(...runIn.args, ...fromIn.args), 'id').map((id) => {
       db.fenceUnacknowledgedMailboxDeliveries(`run:${id}`)
-      changed.add(`run:${id}`)
-    }
+      return `run:${id}`
+    })
     db.db.exec('COMMIT')
   } catch (error) {
     db.db.exec('ROLLBACK')
     throw error
   }
-  if (changed.size) {
+  if (changed.length) {
     db.crewChanges.notify(
-      Object.assign(new Set(['topology'] as const), { trafficAddresses: changed })
+      Object.assign(new Set(['topology'] as const), { trafficAddresses: new Set(changed) })
     )
   }
 }
@@ -127,54 +125,43 @@ export function readSideChatRuns(
       )
     )
   ]
-  const activeRunSet = new Set<string>()
+  let runIds: string[] = []
   if (bound.length) {
-    const runIn = sqlIn(bound)
-    const mailIn = sqlIn(bound.map((id) => `run:${id}`))
-    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${runIn.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${runIn.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${mailIn.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${runIn.clause} AND status = 'pending'`
-    for (const id of rowIds(
-      db.db.prepare(sql).all(...runIn.args, ...runIn.args, ...mailIn.args, ...runIn.args),
+    const r = sqlIn(bound)
+    const m = sqlIn(bound.map((id) => `run:${id}`))
+    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT run_id FROM remote_placements WHERE run_id ${r.clause} AND state = 'reserved' UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${m.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${r.clause} AND status = 'pending'`
+    runIds = rowIds(
+      db.db.prepare(sql).all(...r.args, ...r.args, ...r.args, ...m.args, ...r.args),
       'run_id'
-    )) {
-      activeRunSet.add(id)
-    }
+    )
   }
-  const runIds = [...activeRunSet]
+  const activeRunSet = new Set(runIds)
   const all = [
     ...queryActiveDispatches(db, 'run_id', runIds),
     ...(includeCreated ? queryActiveDispatches(db, 'creator_orca_session_id', fromIds) : [])
   ]
   const workers = [...new Map(all.map((w) => [w.id, w])).values()].slice(0, NOTICE_LIMIT)
-  const qIn =
-    includeCreated && fromIds.length && !runIds.length && !workers.length
-      ? sqlIn(fromIds.map((id) => `session:${id}`))
-      : null
-  const qSql = qIn
-    ? `SELECT 1 FROM bot_requests WHERE taken_by ${qIn.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${qIn.clause} AND awaiting = 1 LIMIT 1`
-    : ''
-  const hasActiveRuns = Boolean(
-    runIds.length || workers.length || (qIn && db.db.prepare(qSql).get(...qIn.args, ...qIn.args))
-  )
-  return {
-    runIds,
-    finishedRunIds: bound.filter((id) => !activeRunSet.has(id)),
-    workers,
-    hasActiveRuns
+  let hasActiveRuns = Boolean(runIds.length || workers.length)
+  if (!hasActiveRuns && includeCreated && fromIds.length) {
+    const q = sqlIn(fromIds.map((id) => `session:${id}`))
+    const f = sqlIn(fromIds)
+    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_placements WHERE creator_orca_session_id ${f.clause} AND state = 'reserved' LIMIT 1`
+    hasActiveRuns = db.db.prepare(qSql).get(...q.args, ...q.args, ...f.args) !== undefined
   }
+  const finishedRunIds = bound.filter((id) => !activeRunSet.has(id))
+  return { runIds, finishedRunIds, workers, hasActiveRuns }
 }
 
 export async function readSideChatActiveWork(
-  runtime: Pick<OrcaRuntimeService, 'botItems'>,
-  db: OrchestrationDb,
+  runtime: Pick<OrcaRuntimeService, 'botItems' | 'getOrchestrationDb'>,
   botId: string,
   fromIds: readonly OrcaSessionId[],
   chatId: string,
-  opts: { includeItems: boolean; includeCreatedDispatches?: boolean }
+  includeItems = true,
+  includeCreated = false
 ) {
-  const runs = readSideChatRuns(db, fromIds, opts.includeCreatedDispatches)
-  const store = opts.includeItems
-    ? await runtime.botItems?.existingStore?.().catch(() => null)
-    : null
+  const runs = readSideChatRuns(runtime.getOrchestrationDb(), fromIds, includeCreated)
+  const store = includeItems ? await runtime.botItems?.existingStore?.().catch(() => null) : null
   const listed = await store
     ?.openInChats(botId, [...new Set([...fromIds, chatId])], NOTICE_LIMIT)
     .catch(() => null)
@@ -187,12 +174,11 @@ const fmtItem = (x: BotItemRecord) => {
   return `#${x.number}${t ? ` "${t}"` : ''} (${st})`
 }
 export function formatSideChatWorkLines(
-  i: {
-    items: readonly BotItemRecord[]
-    totalItems: number
-    workers: readonly ActiveDispatchSummary[]
+  i: Pick<
+    Awaited<ReturnType<typeof readSideChatActiveWork>>,
+    'items' | 'totalItems' | 'workers' | 'hasActiveRuns'
+  > & {
     automations?: readonly { id: string; name: string }[]
-    hasActiveRuns?: boolean
   },
   runFallback?: string
 ): string[] {
@@ -216,7 +202,7 @@ export function botSideChatRoot(
   lookAround?: BotBackgroundRuns,
   record?: Parameters<typeof isBotBackgroundRun>[1] | null
 ): OrcaSessionId | null {
-  const root = isOrcaSessionId(sessionId) ? canonicalOrcaSessionId(sessionId) : null
+  const root = toOrcaId(sessionId)
   return !root ||
     (bot.chatSessionId && resolveChatRoot(bot.chatSessionId) === root) ||
     (lookAround && isBotBackgroundRun(lookAround, record ?? { sessionId }))
@@ -237,8 +223,7 @@ export const hasUnreadSideChatNotice = (
     .get(formatOrcaSessionAddress(target), BOT_SIDE_CHAT_NOTICE_SENDER, chatRoot) !== undefined
 
 export function postSideChatNotice(
-  runtime: Pick<OrcaRuntimeService, 'notifyMessageArrived'>,
-  db: OrchestrationDb,
+  runtime: Pick<OrcaRuntimeService, 'getOrchestrationDb' | 'notifyMessageArrived'>,
   n: {
     id: string
     target: OrcaSessionId
@@ -249,7 +234,7 @@ export function postSideChatNotice(
   }
 ): void {
   const to = formatOrcaSessionAddress(n.target)
-  db.insertMessage({
+  runtime.getOrchestrationDb().insertMessage({
     ...n,
     from: BOT_SIDE_CHAT_NOTICE_SENDER,
     to,

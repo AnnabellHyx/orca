@@ -1,7 +1,6 @@
 // Bot items on this host (bot-items.sqlite, next to bot-work.sqlite): one row of current state per
 // item and an append-only event log, each write one transaction with any mail it owes. The status machine and who may write which field are enforced inside those transactions.
 import SyncDatabase from '../sqlite/sync-database'
-import { BOT_ITEM_OPEN_STATUSES } from '../../shared/bots/bot-items'
 import { AGENT_SESSION_ATTACHMENTS_DIR_NAME } from '../../shared/agent-session/agent-session-attachments'
 import { hardenSqliteDatabaseFiles } from '../sqlite/harden-database-files'
 import { BotItemError } from './bot-item-error'
@@ -13,8 +12,6 @@ import { agentSessionAttachmentReferences } from '../native-chat/agent-session-a
 import { eventRecordOf, itemRecordOf } from './bot-items-rows'
 
 export { BotItemError }
-
-const OPEN_STATUS_PLACEHOLDERS = BOT_ITEM_OPEN_STATUSES.map(() => '?').join(', ')
 
 const OWED_ATTACHMENT_COMMENTS = `mail = 'owed' AND kind = 'commented'
   AND json_extract(actor, '$.kind') = 'owner'
@@ -69,8 +66,9 @@ export class BotItemsStore extends BotItemsOwner {
     if (!chatIds.length || limit <= 0) {
       return { items: [], total: 0 }
     }
-    const where = `owner_bot_id = ? AND status IN (${OPEN_STATUS_PLACEHOLDERS}) AND chat_id IN (SELECT value FROM json_each(?))`
-    const args = [botId, ...BOT_ITEM_OPEN_STATUSES, JSON.stringify(chatIds)]
+    const direct = chatIds.length <= 200
+    const where = `owner_bot_id = ? AND chat_id ${direct ? `IN (${chatIds.map(() => '?').join(', ')})` : 'IN (SELECT value FROM json_each(?))'} AND status NOT IN ('done', 'canceled')`
+    const args = direct ? [botId, ...chatIds] : [botId, JSON.stringify(chatIds)]
     const items = this.db
       .prepare(
         `SELECT * FROM items WHERE ${where} ORDER BY last_activity_at DESC, number DESC LIMIT ?`

@@ -22,7 +22,6 @@ const itemNumbers = (items: readonly { number: number }[]) =>
 
 export const isBotHandoverSuppressed = (botId: string): boolean => suppressedBotHandovers.has(botId)
 
-/** Suppresses side-chat handover for a bot being deleted so teardown never wakes Home Chat. */
 export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>): Promise<T> {
   suppressedBotHandovers.set(botId, (suppressedBotHandovers.get(botId) ?? 0) + 1)
   try {
@@ -33,7 +32,6 @@ export async function withoutBotHandover<T>(botId: string, fn: () => Promise<T>)
   }
 }
 
-/** Captures a closing non-Home bot side chat before its surface retires and returns its handover callback. */
 export function prepareClosingBotSideChatHandover(
   host: StructuredAgentSessionHost,
   sessionId: string,
@@ -61,8 +59,8 @@ export function prepareClosingBotSideChatHandover(
     })
 }
 
-const chatAutomations = (runtime: OrcaRuntimeService, botId: string, ids: ReadonlySet<string>) =>
-  runtime
+const chatAutomations = (rt: OrcaRuntimeService, botId: string, ids: ReadonlySet<string>) =>
+  rt
     .listAutomations?.()
     .filter(
       (a) =>
@@ -72,7 +70,7 @@ const chatAutomations = (runtime: OrcaRuntimeService, botId: string, ids: Readon
     ) ?? []
 
 async function retargetChatBoundAutomations(
-  runtime: OrcaRuntimeService,
+  rt: OrcaRuntimeService,
   autos: ReturnType<typeof chatAutomations>
 ) {
   const entries = autos.flatMap((a) => {
@@ -83,7 +81,7 @@ async function retargetChatBoundAutomations(
     return [{ id: a.id, updates: { bot } }]
   })
   if (entries.length) {
-    await runtime
+    await rt
       .updateAutomations?.(entries)
       .catch((e: unknown) => console.warn('[bots] could not retarget side-chat automations', e))
   }
@@ -105,6 +103,7 @@ export async function handOverBotChatToHome(
   }
   try {
     const { reason, chatTitle, targetSessionId } = input
+    const isReplaced = reason === 'replaced'
     const fromIds = work.collectCandidateOrcaIds(input.sessionIds, input.chatId)
     const chatId = input.chatId ? work.resolveChatRoot(input.chatId) : (fromIds[0] ?? '')
     if (!chatId) {
@@ -115,18 +114,16 @@ export async function handOverBotChatToHome(
     const explicit = work.toOrcaId(targetSessionId)
     const moveRuns = (to: OrcaSessionId) =>
       fromIds.filter((f) => f !== to && handOverCoordinatorChatRuns(db, f, to)).length > 0
-    const syncRuns = explicit && reason === 'replaced' ? work.readSideChatRuns(db, fromIds) : null
+    const syncRuns = explicit && isReplaced ? work.readSideChatRuns(db, fromIds) : null
     if (syncRuns) {
       work.unbindFinishedRuns(db, syncRuns.finishedRunIds, fromIds)
     }
     const handedOverSync = Boolean(explicit && syncRuns?.hasActiveRuns && moveRuns(explicit))
     const active = syncRuns
       ? { ...syncRuns, items: [], totalItems: 0 }
-      : await work.readSideChatActiveWork(runtime, db, bot.id, fromIds, chatId, {
-          includeItems: reason !== 'replaced'
-        })
+      : await work.readSideChatActiveWork(runtime, bot.id, fromIds, chatId, !isReplaced)
     const isHome = bot.chatSessionId && work.resolveChatRoot(bot.chatSessionId) === chatId
-    if (!syncRuns && (reason === 'replaced' || !isHome)) {
+    if (!syncRuns && (isReplaced || !isHome)) {
       work.unbindFinishedRuns(db, active.finishedRunIds, fromIds)
     }
     const autos = chatAutomations(runtime, bot.id, matchIds)
@@ -136,7 +133,7 @@ export async function handOverBotChatToHome(
     }
     const target =
       targetSessionId !== undefined ? explicit : await work.resolveBotHomeNoticeTarget(runtime, bot)
-    if (!target || (reason !== 'replaced' && work.resolveChatRoot(target) === chatId)) {
+    if (!target || (!isReplaced && work.resolveChatRoot(target) === chatId)) {
       return { handedOver: false, targetSessionId: target, notified: false }
     }
     const matched = syncRuns ? autos : chatAutomations(runtime, bot.id, matchIds)
@@ -148,8 +145,7 @@ export async function handOverBotChatToHome(
     if (shouldNotify) {
       const runIds = [...active.runIds].sort()
       const { label, subject: name } = work.sideChatNames(chatId, chatTitle)
-      const isReplaced = reason === 'replaced'
-      work.postSideChatNotice(runtime, db, {
+      work.postSideChatNotice(runtime, {
         id: `msg_sidehandover_${randomUUID()}`,
         target,
         type: 'status',
@@ -184,6 +180,31 @@ export async function handOverBotChatToHome(
   }
 }
 
+async function isFailureUnrecovered(
+  { sessionId, kind, id }: StructuredAgentSessionRequestFailure,
+  err: ChatRequestError
+): Promise<boolean> {
+  const host = getStructuredAgentSessionHost()
+  const s = host?.readStatusSummary?.(sessionId)
+  const isTurn = kind === 'turn'
+  if (s?.status === 'working' || (isTurn && s?.turnOutcome && s.turnOutcome !== 'failure')) {
+    return false
+  }
+  if (err.kind !== 'usageLimitReached' || !isTurn) {
+    return true
+  }
+  const [state, disp] = host
+    ? await Promise.all([
+        host.readUsageLimitContinue(sessionId).catch(() => undefined),
+        host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
+      ])
+    : [undefined, 'ambiguous' as const]
+  return (
+    disp === 'ended' &&
+    (state?.turnItemId === id || (!state && s?.status === 'idle' && s.turnOutcome === 'failure'))
+  )
+}
+
 export async function notifySideChatTurnFailure(
   runtime: OrcaRuntimeService,
   bot: Bot,
@@ -192,54 +213,43 @@ export async function notifySideChatTurnFailure(
 ): Promise<boolean> {
   try {
     const err = detail.error
-    const { sessionId, kind, id } = failure
-    const store = readAgentSessionRecordStore()
-    const record = store?.getRecord(sessionId) ?? null
-    const chatRoot =
+    if (
       !err ||
       detail.why === 'failed-continues' ||
       err.kind === 'providerRetrying' ||
       isSenderOwnRejection(err)
-        ? null
-        : work.botSideChatRoot(bot, sessionId, runtime.lookAround, record)
+    ) {
+      return false
+    }
+    const { sessionId, kind, id } = failure
+    const store = readAgentSessionRecordStore()
+    const record = store?.getRecord(sessionId) ?? null
+    const chatRoot = work.botSideChatRoot(bot, sessionId, runtime.lookAround, record)
     if (!chatRoot) {
       return false
     }
-    const host = getStructuredAgentSessionHost()
-    const summary = await host?.readStatusSummary?.(sessionId).catch(() => null)
-    const recovered =
-      summary?.status === 'working' ||
-      (kind === 'turn' && summary?.turnOutcome !== undefined && summary.turnOutcome !== 'failure')
-    if (recovered) {
+    const db = runtime.getOrchestrationDb()
+    const noticeId = `msg_sidefail_${chatRoot.slice(0, 8)}_${kind}_${id}`
+    const knownHome = work.toOrcaId(bot.chatSessionId)
+    if (
+      db.getMessageById(noticeId) ||
+      (knownHome && work.hasUnreadSideChatNotice(db, knownHome, 'sideChatFailure', chatRoot)) ||
+      !(await isFailureUnrecovered(failure, err))
+    ) {
       return false
     }
-    if (err.kind === 'usageLimitReached' && kind === 'turn') {
-      const [state, disp] = host
-        ? await Promise.all([
-            host.readUsageLimitContinue(sessionId).catch(() => undefined),
-            host.usageLimitContinue.disposition(sessionId, id).catch(() => 'ambiguous' as const)
-          ])
-        : [undefined, 'ambiguous' as const]
-      if (disp !== 'ended' || state?.turnItemId !== id) {
-        return false
-      }
-    }
-    const db = runtime.getOrchestrationDb()
     const fromIds = work.collectCandidateOrcaIds([sessionId], chatRoot)
-    const active = await work.readSideChatActiveWork(runtime, db, bot.id, fromIds, chatRoot, {
-      includeItems: true,
-      includeCreatedDispatches: true
-    })
+    const active = await work.readSideChatActiveWork(runtime, bot.id, fromIds, chatRoot, true, true)
     const home =
       active.hasActiveRuns || active.items.length
         ? await work.resolveBotHomeNoticeTarget(runtime, bot)
         : null
-    const noticeId = `msg_sidefail_${chatRoot.slice(0, 8)}_${kind}_${id}`
     if (
       !home ||
       work.resolveChatRoot(home) === chatRoot ||
       db.getMessageById(noticeId) ||
-      work.hasUnreadSideChatNotice(db, home, 'sideChatFailure', chatRoot)
+      work.hasUnreadSideChatNotice(db, home, 'sideChatFailure', chatRoot) ||
+      !(await isFailureUnrecovered(failure, err))
     ) {
       return false
     }
@@ -248,7 +258,7 @@ export async function notifySideChatTurnFailure(
       (record ?? store?.getRecord(chatRoot))?.conversationName ?? null
     )
     const reasonText = work.cleanInlineText(detail.reason, 500)
-    work.postSideChatNotice(runtime, db, {
+    work.postSideChatNotice(runtime, {
       id: noticeId,
       target: home,
       type: 'escalation',

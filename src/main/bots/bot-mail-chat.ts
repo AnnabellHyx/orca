@@ -64,14 +64,13 @@ export async function closeMemberChat(
   }
   const finish = async () => {
     const bot = runtime.bots.list().find((entry) => entry.id === member.botId)
-    if (bot) {
-      await handOverBotChatToHome(runtime, bot, {
-        sessionIds: [member.sessionId],
-        chatId: member.sessionId,
-        chatTitle,
-        reason: 'closed'
-      })
+    const opts = {
+      sessionIds: [member.sessionId],
+      chatId: member.sessionId,
+      chatTitle,
+      reason: 'closed' as const
     }
+    await (bot ? handOverBotChatToHome(runtime, bot, opts) : undefined)
   }
   if (closed.stopped) {
     await finish()

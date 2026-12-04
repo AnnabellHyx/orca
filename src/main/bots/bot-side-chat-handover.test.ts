@@ -49,27 +49,25 @@ const IDLE_SIDE = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1202')
 const OTHER_CHAT = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1203')
 const HOME_FOLDER_ID = 'fw-bot-1200'
 
-function makeBot(chatSessionId: string = HOME, agent: 'codex' | 'claude' = 'codex'): Bot {
-  return {
-    id: 'bot-1200',
-    name: 'Builder Bot',
-    hostId: 'local',
-    folder: 'builder-bot',
-    folderWorkspaceId: HOME_FOLDER_ID,
-    agent,
-    avatar: null,
-    paused: false,
-    permissionMode: 'ask',
-    notifications: { needsPermission: true, taskComplete: true, couldNotFinish: true },
-    members: [],
-    slack: null,
-    chatSessionId,
-    linear: null,
-    github: null,
-    createdAt: 1,
-    updatedAt: 1
-  }
-}
+const makeBot = (chatSessionId: string = HOME, agent: 'codex' | 'claude' = 'codex'): Bot => ({
+  id: 'bot-1200',
+  name: 'Builder Bot',
+  hostId: 'local',
+  folder: 'builder-bot',
+  folderWorkspaceId: HOME_FOLDER_ID,
+  agent,
+  avatar: null,
+  paused: false,
+  permissionMode: 'ask',
+  notifications: { needsPermission: true, taskComplete: true, couldNotFinish: true },
+  members: [],
+  slack: null,
+  chatSessionId,
+  linear: null,
+  github: null,
+  createdAt: 1,
+  updatedAt: 1
+})
 
 function asRuntime(stub: unknown): OrcaRuntimeService {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub providing only the runtime collaborators exercised by these invariants.
@@ -88,8 +86,7 @@ const botRecord = (sessionId: string, conversationName?: string) =>
 function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: narrow test stub exposing only the BotItemsRemote method read by side-chat handover and failure alerts.
   return {
-    openInChats: (botId: string, chatIds: readonly string[], limit: number) =>
-      Promise.resolve(store.openInChats(botId, chatIds, limit))
+    openInChats: async (b: string, c: readonly string[], l: number) => store.openInChats(b, c, l)
   } as unknown as BotItemsRemote
 }
 
@@ -104,6 +101,7 @@ function makeFakeHost(
         }
       | undefined
     usageLimitDisposition?: 'pending' | 'ended' | 'ambiguous'
+    statusSummary?: { status: 'idle' | 'working' | 'attention' | null; turnOutcome?: string }
     clearedFrom?: Map<string, string>
   } = {}
 ) {
@@ -145,6 +143,7 @@ function makeFakeHost(
     }),
     close: vi.fn(async () => {}),
     readUsageLimitContinue: vi.fn(async () => options.usageLimitState),
+    readStatusSummary: vi.fn(() => options.statusSummary),
     usageLimitContinue: {
       disposition: vi.fn(async () => options.usageLimitDisposition ?? 'ended')
     },
@@ -555,27 +554,19 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       { kind: 'bot', botId: bot.id, chatId: CLEARED_ROOT }
     )
     expect(createdItem.uid).toBeTruthy()
+    const botCfg = {
+      botId: bot.id,
+      runsIn: 'chat' as const,
+      chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
+    }
     const elevenAutos = [
       ...Array.from({ length: 11 }, (_, idx) => ({
         id: `auto-cleared-${idx + 1}`,
         name: `Wait #${idx + 1}`,
         enabled: true,
-        bot: {
-          botId: bot.id,
-          runsIn: 'chat' as const,
-          chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
-        }
+        bot: botCfg
       })),
-      {
-        id: 'auto-cleared-paused',
-        name: 'Paused wait',
-        enabled: false,
-        bot: {
-          botId: bot.id,
-          runsIn: 'chat' as const,
-          chat: { sessionId: CLEARED_ROOT, homeIfGone: false }
-        }
-      }
+      { id: 'auto-cleared-paused', name: 'Paused wait', enabled: false, bot: botCfg }
     ]
     const batchCalls: { id: string; updates: { bot?: unknown } }[][] = []
     Object.assign(runtime, {
@@ -587,8 +578,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       }
     })
     const beforeClearedCount = messagesFor(db, nextHome).length
-    const closedCleared = await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })
-    expect(closedCleared.stopped).toBe(true)
+    expect((await closeStructuredAgentSessionChild(CLEARED_CHILD, { runtime })).stopped).toBe(true)
     expect(batchCalls).toHaveLength(1)
     expect(batchCalls[0]).toHaveLength(12)
     expect(batchCalls[0]?.[11]).toEqual({
@@ -602,25 +592,24 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(afterCleared.at(-1)?.body).not.toContain('Paused wait')
 
     // Repeating handover while unread is idempotent; once Home reads it, a subsequent close notifies again.
-    const repeat = await handOverBotChatToHome(runtime, currentBot, {
+    const clearedReq = {
       sessionIds: [CLEARED_ROOT],
       chatId: CLEARED_ROOT,
-      reason: 'deleted'
-    })
-    expect(repeat.notified).toBe(false)
+      reason: 'closed' as const
+    }
+    expect(
+      (await handOverBotChatToHome(runtime, currentBot, { ...clearedReq, reason: 'deleted' }))
+        .notified
+    ).toBe(false)
     expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 1)
     db.markAsRead([afterCleared.at(-1)!.id], { kind: 'session', sessionId: nextHome })
-    const afterRead = await handOverBotChatToHome(runtime, currentBot, {
-      sessionIds: [CLEARED_ROOT],
-      chatId: CLEARED_ROOT,
-      reason: 'closed'
-    })
-    expect(afterRead.notified).toBe(true)
+    expect((await handOverBotChatToHome(runtime, currentBot, clearedReq)).notified).toBe(true)
     expect(messagesFor(db, nextHome)).toHaveLength(beforeClearedCount + 2)
 
     // Finished-only close unbinds finished Runs silently; >10 active Runs all move while finished Run unbinds.
+    const liveDb = db
     const makeCoordRun = (coord: OrcaSessionId, objective: string) =>
-      db.createRun({
+      liveDb.createRun({
         objective,
         coordinatorHandle: null,
         coordinatorPaneKey: null,
@@ -634,13 +623,13 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       reason: 'closed'
     })
     expect(closedFin.notified).toBe(false)
-    expect(db.getRun(finRun.id)?.coordinator_orca_session_id).toBeNull()
+    expect(liveDb.getRun(finRun.id)?.coordinator_orca_session_id).toBeNull()
 
     const manyChat = testOrcaSessionId('7b0c4c55-1f7e-4c55-9d43-1b1a8c3c1216')
     const activeIds = Array.from({ length: 12 }, (_, idx) => {
       const r = makeCoordRun(manyChat, `active ${idx}`)
-      const t = db.createTask({ runId: r.id, spec: `task ${idx}` })
-      db.createDispatchContext({
+      const t = liveDb.createTask({ runId: r.id, spec: `task ${idx}` })
+      liveDb.createDispatchContext({
         taskId: t.id,
         assigneeHandle: `term_many_${idx}`,
         creator: { kind: 'system' },
@@ -648,6 +637,14 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       })
       return r.id
     })
+    const reservedRemoteRun = makeCoordRun(manyChat, 'reserved remote start')
+    const reservedRemoteTask = liveDb.createTask({ runId: reservedRemoteRun.id, spec: 'remote' })
+    liveDb.db
+      .prepare(
+        `INSERT INTO remote_placements (task_id, run_id, environment_id, conversation_id, state, request_key, prior_task_status, creator_orca_session_id)
+         VALUES (?, ?, 'env_1', 'conv_1', 'reserved', 'req_1', 'pending', ?)`
+      )
+      .run(reservedRemoteTask.id, reservedRemoteRun.id, manyChat)
     const staleRun = makeCoordRun(manyChat, 'stale alongside 12 active')
     const manyMoved = await handOverBotChatToHome(runtime, currentBot, {
       sessionIds: [manyChat],
@@ -655,17 +652,15 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       reason: 'closed'
     })
     expect(manyMoved.handedOver).toBe(true)
-    expect(activeIds.every((id) => db.getRun(id)?.coordinator_orca_session_id === nextHome)).toBe(
-      true
-    )
-    expect(db.getRun(staleRun.id)?.coordinator_orca_session_id).toBeNull()
+    expect(
+      [...activeIds, reservedRemoteRun.id].every(
+        (id) => liveDb.getRun(id)?.coordinator_orca_session_id === nextHome
+      )
+    ).toBe(true)
+    expect(liveDb.getRun(staleRun.id)?.coordinator_orca_session_id).toBeNull()
 
     const suppressed = await withoutBotHandover(bot.id, () =>
-      handOverBotChatToHome(runtime, currentBot, {
-        sessionIds: [CLEARED_ROOT],
-        chatId: CLEARED_ROOT,
-        reason: 'closed'
-      })
+      handOverBotChatToHome(runtime, currentBot, clearedReq)
     )
     expect(suppressed).toEqual({ handedOver: false, targetSessionId: null, notified: false })
   })
@@ -751,49 +746,44 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       }
     }
 
-    // 1. Auto-resuming usage-limit pause (state === 'scheduled') MUST stay completely silent.
-    setStructuredAgentSessionHost(
-      makeFakeHost(records, {
-        usageLimitState: {
-          state: 'scheduled',
-          turnItemId: 'turn-quota-1',
-          resetsAt: 1_800_000_060_000
-        },
-        usageLimitDisposition: 'pending'
-      }).host
-    )
-    await settleBotRequestFailure(
-      runtime,
-      turnFailure(SIDE, 'turn-quota-1', 'usageLimitReached', 'Usage limit reached')
-    )
-    expect(messagesFor(db, HOME)).toEqual([])
-
-    // 2. Auto-resuming usage-limit hold awaiting room (state === undefined, disposition === 'pending') MUST ALSO stay silent.
-    setStructuredAgentSessionHost(
-      makeFakeHost(records, {
-        usageLimitState: undefined,
-        usageLimitDisposition: 'pending'
-      }).host
-    )
-    await settleBotRequestFailure(
-      runtime,
-      turnFailure(SIDE, 'turn-quota-2', 'usageLimitReached', 'Usage limit reached')
-    )
-    expect(messagesFor(db, HOME)).toEqual([])
-
-    // 2b. Recovered usage-limit pause (cut already cleared: state === undefined, disposition === 'ended') stays silent.
-    setStructuredAgentSessionHost(
-      makeFakeHost(records, { usageLimitState: undefined, usageLimitDisposition: 'ended' }).host
-    )
-    await settleBotRequestFailure(
-      runtime,
-      turnFailure(SIDE, 'turn-quota-recovered', 'usageLimitReached', 'Usage limit reached')
-    )
+    // 1-2b. Scheduled, room-waiting, and already-recovered quota pauses MUST stay completely silent.
+    for (const [id, opts] of [
+      [
+        'turn-quota-1',
+        {
+          usageLimitState: {
+            state: 'scheduled' as const,
+            turnItemId: 'turn-quota-1',
+            resetsAt: 1_800_000_060_000
+          },
+          usageLimitDisposition: 'pending' as const
+        }
+      ],
+      ['turn-quota-2', { usageLimitState: undefined, usageLimitDisposition: 'pending' as const }],
+      [
+        'turn-quota-recovered',
+        {
+          usageLimitState: undefined,
+          usageLimitDisposition: 'ended' as const,
+          statusSummary: { status: 'working' as const }
+        }
+      ]
+    ] as const) {
+      setStructuredAgentSessionHost(makeFakeHost(records, opts).host)
+      await settleBotRequestFailure(
+        runtime,
+        turnFailure(SIDE, id, 'usageLimitReached', 'Usage limit reached')
+      )
+    }
     expect(messagesFor(db, HOME)).toEqual([])
 
     // 3. Idle side chat (no open items, no active Runs) failing a turn stays silent.
     setStructuredAgentSessionHost(
-      makeFakeHost(records, { usageLimitState: undefined, usageLimitDisposition: 'ended' }).host
+      makeFakeHost(records, {
+        usageLimitState: undefined,
+        usageLimitDisposition: 'ended',
+        statusSummary: { status: 'idle', turnOutcome: 'failure' }
+      }).host
     )
     await settleBotRequestFailure(
       runtime,
