@@ -33,6 +33,7 @@ import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agen
 import { NativeChatHarnessSwitcherPopover } from './NativeChatHarnessSwitcherPopover'
 import { harnessSwitchOptionsLabel } from './native-chat-harness-switcher-options'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
+import { NativeChatHarnessSwitcherWarmup } from './NativeChatHarnessSwitcherWarmup'
 import { isAgentSessionProviderSwitchReleased } from '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release'
 import { useNativeChatViewGuard } from '../../../pane/ownership/native-chat-view-memory'
 
@@ -244,6 +245,7 @@ function SessionOptionPopover(props: {
           }
         }}
       />
+      {harnessSwitch ? <NativeChatHarnessSwitcherWarmup harnessSwitch={harnessSwitch} /> : null}
       <PopoverContent
         // Why end: the pill's label changes under an open picker; only its right edge stays put.
         align="end"
@@ -251,7 +253,7 @@ function SessionOptionPopover(props: {
         collisionPadding={8}
         className={
           harnessSwitch
-            ? 'flex w-[min(26rem,var(--radix-popover-content-available-width))] max-w-(--radix-popover-content-available-width) flex-col'
+            ? 'flex max-h-(--radix-popover-content-available-height) w-[min(26rem,var(--radix-popover-content-available-width))] max-w-(--radix-popover-content-available-width) flex-col has-[[data-picker-pending]]:invisible'
             : 'flex w-96 max-w-(--radix-popover-content-available-width) flex-col'
         }
         onOpenAutoFocus={(event) => {
