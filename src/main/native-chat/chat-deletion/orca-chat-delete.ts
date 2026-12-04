@@ -242,14 +242,13 @@ export async function deleteOrcaChat(
   )
   const handover = bot
     ? await handOverBotChatToHome(runtime, bot, {
-        sessionIds: chat.records.map((record) => record.sessionId),
+        sessionIds: chat.records.map((r) => r.sessionId),
         chatId: chat.root,
         chatTitle,
         reason: 'deleted'
       })
     : null
   for (const record of chat.records) {
-    // Unbind Runs for non-bot chats, unresolved targets, or finished Runs intentionally not carried over.
     if (!handover?.handedOver) {
       retireChatRuns(runtime, record.sessionId)
     }

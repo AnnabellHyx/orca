@@ -382,6 +382,7 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     db.db
       .prepare("UPDATE dispatch_contexts SET status = 'completed' WHERE id = ?")
       .run(finishedDispatch.id)
+    db.db.prepare("UPDATE tasks SET status = 'completed' WHERE id = ?").run(finishedTask.id)
     const addedDone = itemsStore.add(
       {
         ownerBotId: bot.id,
