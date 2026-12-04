@@ -1,3 +1,4 @@
+import { hasReachedAppVersion } from '../../../../../shared/app-lifecycle/identity/app-version'
 import type {
   RemoteServerUpdateEntry,
   RemoteServerUpdateRetainedExplicitResult
@@ -19,6 +20,17 @@ function withObservedHostFields(
     support: observed.support,
     managedOverSsh: observed.managedOverSsh
   }
+}
+
+/** The failed attempt's target is met: at or past it, or the same unparseable build string. */
+function hasReachedFailedTarget(
+  observedVersion: string | null,
+  targetVersion: string | null
+): boolean {
+  if (!observedVersion || !targetVersion) {
+    return false
+  }
+  return observedVersion === targetVersion || hasReachedAppVersion(observedVersion, targetVersion)
 }
 
 function explicitResultOf(
@@ -58,7 +70,22 @@ export function reconcileObservedRemoteServerUpdate(
     if (observed.phase === 'offline') {
       return existing.name === observed.name ? existing : { ...existing, name: observed.name }
     }
-    if (observed.phase === 'available' && existing.targetVersion !== observed.targetVersion) {
+    // Retry is an automatic update: a host that now needs a manual install withdraws it.
+    if (observed.phase === 'manual' || observed.support?.automatic === false) {
+      return observed
+    }
+    // Reaching the failed attempt's target settles the failure.
+    if (hasReachedFailedTarget(observed.currentVersion, existing.targetVersion)) {
+      return observed
+    }
+    // A default-track offer of another build replaces a default-track failure. An explicit
+    // attempt's target stays the goal while unmet, even when the host is current for this app or
+    // the default track offers a different build, so its error stays.
+    if (
+      !existing.checkOptions &&
+      observed.phase === 'available' &&
+      existing.targetVersion !== observed.targetVersion
+    ) {
       return observed
     }
     return withObservedHostFields(existing, observed)
@@ -67,7 +94,13 @@ export function reconcileObservedRemoteServerUpdate(
     if (observed.phase === 'offline') {
       return existing.name === observed.name ? existing : { ...existing, name: observed.name }
     }
-    return observed.phase === 'current' ? withObservedHostFields(existing, observed) : observed
+    const sameCompletedBuild =
+      observed.currentVersion !== null &&
+      existing.currentVersion !== null &&
+      observed.currentVersion === existing.currentVersion
+    return observed.phase === 'current' && sameCompletedBuild
+      ? withObservedHostFields(existing, observed)
+      : observed
   }
   if (!preserveFailureDetails || !preserveExplicitChannel) {
     return observed

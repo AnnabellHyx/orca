@@ -22,7 +22,10 @@ export function isRemoteServerUpdateWithdrawn(
 export function hasRemoteServerUpdateActionPhase(
   entry: RemoteServerUpdateEntry | undefined
 ): boolean {
-  return entry?.phase === 'available' || entry?.phase === 'failed'
+  if (!entry || entry.support?.automatic === false) {
+    return false
+  }
+  return entry.phase === 'available' || entry.phase === 'failed'
 }
 
 /** Whether Update/Retry may start for this entry; every surface and Start share this rule. */
