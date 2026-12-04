@@ -588,8 +588,9 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
       })
       const effects: WorkerEffect[] = []
       const launchReceipt = createWorkerLaunchReceipt({ agent })
-      const runHandOver = () =>
-        handOverWhenReady({
+      const runHandOver = () => {
+        const startedAt = Date.now()
+        return handOverWhenReady({
           runtime,
           structuredSession: null,
           workerChat: false,
@@ -607,8 +608,8 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
             carriedPrompt: carried.carriedPrompt
           },
           timeoutMs: 10_000,
-          readinessDeadline: FIXED_TEST_TIME_MS + 10_000,
-          launchedAt: FIXED_TEST_TIME_MS,
+          readinessDeadline: startedAt + 10_000,
+          launchedAt: startedAt,
           receipt: {
             runId: run.id,
             taskId: task.id,
@@ -617,7 +618,7 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
             warning: undefined
           },
           onSetupFailed: () => undefined,
-          handOver: (deliveryDeadline = FIXED_TEST_TIME_MS + 10_000) =>
+          handOver: (deliveryDeadline = startedAt + 10_000) =>
             deliverAndSettleWorkerStartReadiness({
               runtime,
               db,
@@ -647,6 +648,7 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
           onHandedOver: () => undefined,
           fail: async () => undefined
         })
+      }
 
       return {
         db,
@@ -668,6 +670,13 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
             ...activity,
             explicitWorkingStartedAt: FIXED_TEST_TIME_MS + 500,
             status: 'working'
+          }
+        },
+        setHookPermission: () => {
+          activity = {
+            ...activity,
+            permissionSequence: 1,
+            status: 'permission'
           }
         }
       }
@@ -693,14 +702,35 @@ describe('Windows worker dispatch brief pointer launch and delivery', () => {
     })
     expect(piHung.db.getWorkerDispatch(piHung.dispatch.id)?.last_error).toContain('10 min')
 
-    // 3. Hook agent (Codex): mid-turn Codex never reaches tui-idle, yet real observeTerminalAgentPrompt settles immediately on working hook.
-    const codexReady = createCarriedFixture('codex')
-    const codexReadyPromise = codexReady.runHandOver()
+    // 3. STA-22777 (2): Hook agent (Codex) turn_started without brief_fetched_at is NOT ready;
+    // it waits until brief_fetched_at is stamped (and times out to awaiting_agent if brief is never fetched).
+    const codexTurnWithoutBrief = createCarriedFixture('codex')
+    const codexTurnPromise = codexTurnWithoutBrief.runHandOver()
     await vi.advanceTimersByTimeAsync(100)
-    codexReady.setHookWorking()
+    codexTurnWithoutBrief.setHookWorking()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await codexTurnPromise).toMatchObject({ state: 'starting', stage: 'awaiting_agent' })
+    expect(
+      codexTurnWithoutBrief.db.getDispatchContextById(codexTurnWithoutBrief.dispatch.id)
+        ?.brief_fetched_at
+    ).toBeNull()
+    // Once the worker actually fetches its brief during background wait, it settles ready.
+    codexTurnWithoutBrief.db.recordDispatchBriefFetched(codexTurnWithoutBrief.dispatch.id)
     await vi.advanceTimersByTimeAsync(100)
-    expect(await codexReadyPromise).toMatchObject({ state: 'ready', turnStart: 'observed' })
-    expect(codexReady.sendSpy).not.toHaveBeenCalled()
+    expect(
+      codexTurnWithoutBrief.db.getWorkerDispatch(codexTurnWithoutBrief.dispatch.id)
+    ).toMatchObject({
+      state: 'ready'
+    })
+    expect(codexTurnWithoutBrief.sendSpy).not.toHaveBeenCalled()
+
+    // 3b. Permission prompt fast path on carried launch still settles promptly without waiting for timeout.
+    const codexPermission = createCarriedFixture('codex')
+    const codexPermPromise = codexPermission.runHandOver()
+    await vi.advanceTimersByTimeAsync(100)
+    codexPermission.setHookPermission()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await codexPermPromise).toMatchObject({ state: 'ready', turnStart: 'permission' })
 
     // 4. Hook agent (Codex) that never starts a turn or fetches brief: never ready at spawn, enters awaiting_agent, then fails at 10 min.
     const codexHung = createCarriedFixture('codex')

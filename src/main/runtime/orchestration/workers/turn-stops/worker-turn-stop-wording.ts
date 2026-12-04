@@ -115,6 +115,9 @@ export function describeStop(stop: WorkerTurnStop, context: StopContext): string
       stalled
         ? `Worker ${stop.from} is still stopped on its usage limit, on task ${context.task}.`
         : `Worker ${stop.from} hit an error while running task ${context.task}.`,
+      ...(stop.briefNotFetched
+        ? ['Worker never fetched its task brief (brief_fetched_at is null).']
+        : []),
       `${stalled ? 'Its last error' : 'Error'}: ${text}`,
       ...(detail ? [`Details from the agent: ${detail}`] : []),
       ...(chat ? ['The task is still assigned to this chat, which keeps its history.'] : []),
@@ -167,6 +170,9 @@ export function describeStop(stop: WorkerTurnStop, context: StopContext): string
   const output = redact(stop.lastOutput)?.trim()
   return [
     what,
+    ...(stop.briefNotFetched
+      ? ['Worker never fetched its task brief (brief_fetched_at is null).']
+      : []),
     ...(stop.reason === 'start-unconfirmed' ? (stop.startEvidence?.lines ?? []) : []),
     ...describeNextStep(stop, context),
     ...(leftover ? [`Left behind: ${leftover}.`] : []),

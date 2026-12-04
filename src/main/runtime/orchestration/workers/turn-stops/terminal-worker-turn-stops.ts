@@ -10,6 +10,7 @@ import {
   TerminalAgentTurnNews,
   type TerminalAgentTurnNewsItem
 } from '../../../push/notifications/terminal-agent-turn-news'
+import { parseDispatchBriefContext } from '../../db/dispatch-context/dispatch-brief'
 import { readCoordinatorMailSnapshot } from '../../db/messages/dispatch-read-mail'
 import { redactWorkerTerminalView } from '../../terminal-authority/views/worker-terminal-redaction'
 import {
@@ -174,6 +175,10 @@ export class TerminalWorkerTurnStops {
     }
     // A failed turn already reported while its children ran is the same failure once they settle.
     const reportedFence = reportedFailedLeadFence(resolved.db, resolved.target, stop.row, reason)
+    const briefNotFetched =
+      resolved.target.kind === 'local' &&
+      resolved.target.dispatch.brief_fetched_at === null &&
+      parseDispatchBriefContext(resolved.target.dispatch.brief_context)?.pointerDelivered === true
     const sent = observeWorker(
       resolved.db,
       resolved.target,
@@ -193,7 +198,8 @@ export class TerminalWorkerTurnStops {
           latestCoordinatorSequence: stop.latestCoordinatorSequence,
           lastOutput,
           ...(requestError ? { requestError } : {}),
-          ...(approval ? { approval } : {})
+          ...(approval ? { approval } : {}),
+          ...(briefNotFetched ? { briefNotFetched: true as const } : {})
         }
       },
       this.deps

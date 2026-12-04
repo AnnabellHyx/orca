@@ -66,9 +66,14 @@ export async function deliverAndSettleWorkerStartReadiness(args: {
   // Recorded, so a start a restart cuts from here on is known to have handed its brief over.
   db.recordWorkerStage({ dispatchId: args.dispatchId, stage: 'dispatch_input' })
   const deliveryStartedAt = Date.now()
-  const delivery = args.startupPromptCarried
+  const delivery: {
+    prompt?: RuntimeTerminalPromptDelivery
+    structuredTurnStart?: WorkerTurnStartObservation
+    usesBriefPointer?: true
+  } = args.startupPromptCarried
     ? {
-        prompt: args.carriedPromptDelivery
+        prompt: args.carriedPromptDelivery,
+        usesBriefPointer: true
       }
     : await deliverWorkerDispatchPreamble({
         runtime,
@@ -104,6 +109,7 @@ export async function deliverAndSettleWorkerStartReadiness(args: {
       dispatchId: args.dispatchId,
       terminalHandle,
       prompt: promptDelivery,
+      requireBriefFetch: delivery.usesBriefPointer === true,
       // Why: a delivery that waited out a held Windows paste must still fit the client's grace.
       timeoutMs: Math.min(
         AGENT_PROMPT_EFFECT_TIMEOUT_MS,

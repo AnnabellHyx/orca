@@ -12,8 +12,8 @@ import {
 } from '../../../../../../orchestration/addressing/orchestration-party'
 import { buildDispatchPreamble } from '../../../../../../orchestration/workers/launch/worker-dispatch-preamble'
 import {
-  buildWindowsDispatchBriefPointer,
-  resolveBriefPointerCliCommand,
+  buildWindowsDispatchBriefPointerForTarget,
+  readRuntimeLaunchProfileSettings,
   shouldUseWindowsDispatchBriefPointer
 } from '../../../../../../orchestration/workers/launch/dispatch-brief-delivery'
 import { resolveDeliveryDispatchCliTarget } from '../../../../../../orchestration/workers/launch/orchestration-cli-command'
@@ -54,6 +54,7 @@ export async function deliverWorkerDispatchPreamble(args: {
 }): Promise<{
   prompt?: RuntimeTerminalSend['prompt']
   structuredTurnStart?: WorkerTurnStartObservation
+  usesBriefPointer?: true
 }> {
   const { runtime, structuredSession, terminalHandle } = args
   // A reused structured worker is a chat too, though its handle is not an Orca session ID.
@@ -147,18 +148,23 @@ export async function deliverWorkerDispatchPreamble(args: {
   const usesBriefPointer = shouldUseWindowsDispatchBriefPointer({
     runsOnNativeWindows: cliTarget.runsOnNativeWindows
   })
-  if (usesBriefPointer && cliTarget.runsInAntigravity !== undefined) {
+  if (usesBriefPointer) {
     args.db.recordDispatchBriefContext(args.dispatchId, {
-      runsInAntigravity: cliTarget.runsInAntigravity
+      pointerDelivered: true,
+      ...(cliTarget.runsInAntigravity !== undefined
+        ? { runsInAntigravity: cliTarget.runsInAntigravity }
+        : {})
     })
   }
   const turn = usesBriefPointer
     ? {
         purpose: 'dispatch-brief-pointer' as const,
-        body: buildWindowsDispatchBriefPointer(
-          args.dispatchId,
-          resolveBriefPointerCliCommand(cliTarget, args.devMode)
-        ),
+        body: buildWindowsDispatchBriefPointerForTarget({
+          dispatchId: args.dispatchId,
+          cliTarget,
+          devMode: args.devMode,
+          settings: readRuntimeLaunchProfileSettings(runtime)
+        }),
         operationId: args.requestId
       }
     : {
@@ -176,7 +182,7 @@ export async function deliverWorkerDispatchPreamble(args: {
       withholdSubmitOnDialog: true,
       turn
     })
-    return { prompt: sent.prompt }
+    return { prompt: sent.prompt, ...(usesBriefPointer ? { usesBriefPointer: true as const } : {}) }
   } finally {
     briefGuard?.dispose()
   }

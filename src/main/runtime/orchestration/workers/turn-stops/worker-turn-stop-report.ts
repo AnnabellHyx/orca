@@ -71,6 +71,8 @@ export type WorkerTurnStop = {
   /** For `background-wait`: when the turn ended, what its background tasks run, and the pane whose
    *  row showed it (absent on a paired server's relayed copy). */
   backgroundWait?: AgentBackgroundWait & { paneKey?: string; chat?: true; fallbackPending?: true }
+  /** True when a pointer-dispatched terminal worker stopped before ever fetching its brief. */
+  briefNotFetched?: true
 }
 
 /** What the report of a rest, as opposed to a worker gone, carries. */
@@ -88,6 +90,7 @@ export type WorkerRestFact =
   | 'startEvidence'
   | 'blockedStart'
   | 'backgroundWait'
+  | 'briefNotFetched'
 
 export type WorkerRequestError = {
   text: string
@@ -150,19 +153,15 @@ export function isDeliberateRest(
   deps: Pick<WorkerTurnStopReportDeps, 'isWaitingForMail'>
 ): boolean {
   const dispatchId = workerTurnStopDispatchId(target)
-  if (stop.requestError && !stop.requestError.heldByWaits) {
-    return false
-  }
-  if (stop.reason === 'background-wait') {
-    return true
-  }
   return (
-    deps.isWaitingForMail(`dispatch:${dispatchId}`) ||
-    (stop.reason === 'finished' &&
-      (db.awaitsAnswerToLatestQuestion(dispatchId) ||
-        rejectedReportInTurn(db, dispatchId, stop.turnStartedAt) ||
-        hasOutboundCoordinatorReport(db, target, stop) ||
-        (target.kind === 'local' && db.hasOpenHelperDispatch(dispatchId))))
+    !(stop.requestError && !stop.requestError.heldByWaits) &&
+    (stop.reason === 'background-wait' ||
+      deps.isWaitingForMail(`dispatch:${dispatchId}`) ||
+      (stop.reason === 'finished' &&
+        (db.awaitsAnswerToLatestQuestion(dispatchId) ||
+          rejectedReportInTurn(db, dispatchId, stop.turnStartedAt) ||
+          hasOutboundCoordinatorReport(db, target, stop) ||
+          (target.kind === 'local' && db.hasOpenHelperDispatch(dispatchId)))))
   )
 }
 
@@ -192,7 +191,8 @@ export function sendWorkerReport(
     dispatchId,
     handle: stop.from,
     ...(stop.requestError ? stop.requestError.facts : { stopReason: stop.reason }),
-    ...(stop.approval ? { approval: stop.approval } : {})
+    ...(stop.approval ? { approval: stop.approval } : {}),
+    ...(stop.briefNotFetched ? { briefNotFetched: true } : {})
   }
   // A worker_done its Run home has not acknowledged yet is still a report.
   if (target.kind === 'remote' && db.hasPendingFederatedWorkerReport(dispatchId)) {

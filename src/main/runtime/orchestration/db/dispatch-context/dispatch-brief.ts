@@ -50,7 +50,8 @@ export function parseDispatchBriefContext(
         : {}),
       ...(typeof parsed.runsInAntigravity === 'boolean'
         ? { runsInAntigravity: parsed.runsInAntigravity }
-        : {})
+        : {}),
+      ...(parsed.pointerDelivered === true ? { pointerDelivered: true as const } : {})
     }
   } catch {
     return null
@@ -68,7 +69,8 @@ export function recordDispatchBriefContext(
     context.baseDrift !== undefined ||
     context.gateContext !== undefined ||
     context.coordinatorHandle !== undefined ||
-    context.runsInAntigravity !== undefined
+    context.runsInAntigravity !== undefined ||
+    context.pointerDelivered !== undefined
   if (!hasFields) {
     return
   }

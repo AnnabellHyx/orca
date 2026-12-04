@@ -19,4 +19,6 @@ export type DispatchBriefContext = {
   coordinatorHandle?: string
   /** Preserves live-observed Antigravity status for existing-terminal briefs when cached PTY fields are empty. */
   runsInAntigravity?: boolean
+  /** True when Orca delivered this Dispatch via a Windows brief pointer instead of pasting the full preamble. */
+  pointerDelivered?: true
 }

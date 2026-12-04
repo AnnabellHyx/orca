@@ -1,12 +1,17 @@
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eraseRpcMethods, isStreamingMethod, type RpcContext } from '../../../core'
 import { OrcaRuntimeService } from '../../../../orca-runtime'
 import { OrchestrationDb } from '../../../../orchestration/db/orchestration-db'
+import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { buildDispatchPreamble } from '../../../../orchestration/workers/launch/worker-dispatch-preamble'
 import { peerCoordinatorCaller } from '../../../../orchestration/addressing/orchestration-caller-identity'
 import { ORCHESTRATION_METHODS } from '../orchestration'
 import { COORDINATOR_PANE_KEY } from '../rpc-test-harness'
 import { parseOrcaSessionAddress } from '../../../../../../shared/agent-session/identity/orca-session-address'
+
+const WORKER_LAUNCH_TOKEN = 'worker_launch_token_secret'
+const WORKER_LAUNCH_TOKEN_HASH = createHash('sha256').update(WORKER_LAUNCH_TOKEN).digest('hex')
 
 type BriefResult = {
   dispatchId: string
@@ -105,6 +110,20 @@ describe('orchestration.brief RPC and CLI command', () => {
       }
       return null
     })
+    vi.spyOn(runtime, 'getOrchestrationDispatchAuthority').mockImplementation((handle) =>
+      handle === 'term_worker'
+        ? {
+            runtimeId: 'rt_test',
+            ptyId: 'pty_w',
+            worktreeId: 'repo_1::C:\\Users\\alice\\repo',
+            terminalHandle: 'term_worker',
+            paneKey: 'tab_w:leaf_w',
+            processIncarnation: 'inc_1',
+            launchTokenHash: WORKER_LAUNCH_TOKEN_HASH,
+            hostScope: { kind: 'local', hostId: 'local' }
+          }
+        : null
+    )
     return { db, runtime, run, task, dispatch }
   }
 
@@ -142,7 +161,8 @@ describe('orchestration.brief RPC and CLI command', () => {
       runtime,
       orchestrationCompatibilityEvidence: {
         terminalHandle: 'term_worker',
-        paneKey: 'tab_w:leaf_w'
+        paneKey: 'tab_w:leaf_w',
+        launchToken: WORKER_LAUNCH_TOKEN
       }
     }
     const result = await callBrief({ dispatch: dispatch.id, devMode: false }, workerCtx)
@@ -242,32 +262,57 @@ describe('orchestration.brief RPC and CLI command', () => {
     ).rejects.toThrow(`Dispatch ${dispatch.id} is not in the Run RemoteMac coordinates here.`)
   })
 
-  it('allows a token-carrying terminal worker without hook attestation to fetch its own brief on handle/pane match', async () => {
+  it('verifies a token-carrying non-hook terminal worker via currentRuntimeLaunchSufficient, and does not stamp unverified callers', async () => {
     const { db, runtime, dispatch } = setupFixture()
-    // Non-hook agents (e.g. Pi, OpenCode) carry ORCA_AGENT_LAUNCH_TOKEN while verifier returns null.
-    vi.spyOn(runtime, 'verifyOrchestrationCompatibilityCaller').mockReturnValue(null)
-    const result = await callBrief(
+    // Non-hook agents (e.g. Pi, OpenCode) have no hook attestation, so verifyOrchestrationCompatibilityCaller
+    // relies on currentRuntimeLaunchSufficient with the live PTY + launch token hash.
+    const verifySpy = vi.spyOn(runtime, 'verifyOrchestrationCompatibilityCaller')
+
+    // Unverified caller (wrong launch token) gets read-only brief text without stamping brief_fetched_at.
+    const unverified = await callBrief(
       { dispatch: dispatch.id },
       {
         runtime,
         orchestrationCompatibilityEvidence: {
           terminalHandle: 'term_worker',
           paneKey: 'tab_w:leaf_w',
-          launchToken: 'worker_launch_token'
+          launchToken: 'invalid_token'
         }
       }
     )
-    expect(result.dispatchId).toBe(dispatch.id)
-    expect(result.fetchedAt).toEqual(expect.any(String))
-    expect(db.getDispatchContextById(dispatch.id)?.brief_fetched_at).toBe(result.fetchedAt)
+    expect(verifySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ terminalHandle: 'term_worker', launchToken: 'invalid_token' }),
+      { currentRuntimeLaunchSufficient: true }
+    )
+    expect(unverified.preamble).toContain(dispatch.id)
+    expect(unverified.fetchedAt).toBeNull()
+    expect(db.getDispatchContextById(dispatch.id)?.brief_fetched_at).toBeNull()
+
+    // Verified non-hook worker carrying the real launch token stamps brief_fetched_at.
+    const verified = await callBrief(
+      { dispatch: dispatch.id },
+      {
+        runtime,
+        orchestrationCompatibilityEvidence: {
+          terminalHandle: 'term_worker',
+          paneKey: 'tab_w:leaf_w',
+          launchToken: WORKER_LAUNCH_TOKEN
+        }
+      }
+    )
+    expect(verified.dispatchId).toBe(dispatch.id)
+    expect(verified.fetchedAt).toEqual(expect.any(String))
+    expect(db.getDispatchContextById(dispatch.id)?.brief_fetched_at).toBe(verified.fetchedAt)
   })
 
-  it('enforces stamp semantics across unattributed shell, session assignee, session coordinator, and same-Run peer callers', async () => {
+  it('enforces stamp semantics across unattributed plain shell, session assignee, session coordinator, and same-Run peer callers', async () => {
     const { db, runtime, dispatch } = setupFixture()
 
-    // Unattributed shell caller (stripped env) stamps brief_fetched_at.
+    // Unattributed plain-shell caller (no ORCA_* env) reads the brief without stamping brief_fetched_at.
     const unattributed = await callBrief({ dispatch: dispatch.id }, { runtime })
-    expect(unattributed.fetchedAt).toEqual(expect.any(String))
+    expect(unattributed.preamble).toContain(dispatch.id)
+    expect(unattributed.fetchedAt).toBeNull()
+    expect(db.getDispatchContextById(dispatch.id)?.brief_fetched_at).toBeNull()
 
     // Session callers (assignee stamps, coordinator does not) and same-Run peer (does not stamp).
     const coordSessionId = parseOrcaSessionAddress(
@@ -384,5 +429,87 @@ describe('orchestration.brief RPC and CLI command', () => {
       }
     )
     expect(result.preamble).toContain('BypassSandbox: true')
+  })
+
+  it('refuses assignee brief fetches for failed, revoked, stopping, or completed dispatches while allowing coordinator inspection', async () => {
+    const verifiedWorkerCtx = (runtime: OrcaRuntimeService): RpcContext => ({
+      runtime,
+      orchestrationCompatibilityEvidence: {
+        terminalHandle: 'term_worker',
+        paneKey: 'tab_w:leaf_w',
+        launchToken: WORKER_LAUNCH_TOKEN
+      }
+    })
+    const coordCtx = (runtime: OrcaRuntimeService): RpcContext => ({
+      runtime,
+      orchestrationCompatibilityEvidence: {
+        terminalHandle: 'term_coord',
+        paneKey: COORDINATOR_PANE_KEY
+      }
+    })
+
+    // 1. Failed dispatch (e.g. 10-minute never-ready expiry): status='failed' + capability_revoked_at set.
+    const failedFixture = setupFixture()
+    failedFixture.db.failWorkerStart(
+      failedFixture.dispatch.id,
+      'agent_readiness',
+      "Its agent wasn't ready within 10 min, so Orca never typed its brief."
+    )
+    await expect(
+      callBrief({ dispatch: failedFixture.dispatch.id }, verifiedWorkerCtx(failedFixture.runtime))
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof OrchestrationError &&
+        err.code === 'dispatch_inactive' &&
+        /stopped|not start/i.test(err.message)
+    )
+    expect(
+      failedFixture.db.getDispatchContextById(failedFixture.dispatch.id)?.brief_fetched_at
+    ).toBeNull()
+    // Coordinator and plain-shell inspection still work read-only.
+    const coordView = await callBrief(
+      { dispatch: failedFixture.dispatch.id },
+      coordCtx(failedFixture.runtime)
+    )
+    expect(coordView.preamble).toContain(failedFixture.dispatch.id)
+    expect(coordView.fetchedAt).toBeNull()
+    const shellView = await callBrief(
+      { dispatch: failedFixture.dispatch.id },
+      { runtime: failedFixture.runtime }
+    )
+    expect(shellView.fetchedAt).toBeNull()
+
+    // 2. Revoked capability on an otherwise still-pending dispatch.
+    const revokedFixture = setupFixture()
+    revokedFixture.db.db
+      .prepare('UPDATE dispatch_contexts SET capability_revoked_at = ? WHERE id = ?')
+      .run('2026-01-01T00:00:00.000Z', revokedFixture.dispatch.id)
+    await expect(
+      callBrief({ dispatch: revokedFixture.dispatch.id }, verifiedWorkerCtx(revokedFixture.runtime))
+    ).rejects.toMatchObject({ code: 'dispatch_inactive' })
+
+    // 3. Stopping worker dispatch.
+    const stoppingFixture = setupFixture()
+    stoppingFixture.db.db
+      .prepare("UPDATE worker_dispatches SET state = 'stopping' WHERE dispatch_id = ?")
+      .run(stoppingFixture.dispatch.id)
+    await expect(
+      callBrief(
+        { dispatch: stoppingFixture.dispatch.id },
+        verifiedWorkerCtx(stoppingFixture.runtime)
+      )
+    ).rejects.toMatchObject({ code: 'dispatch_inactive' })
+
+    // 4. Completed dispatch.
+    const completedFixture = setupFixture()
+    completedFixture.db.db
+      .prepare("UPDATE dispatch_contexts SET status = 'completed' WHERE id = ?")
+      .run(completedFixture.dispatch.id)
+    await expect(
+      callBrief(
+        { dispatch: completedFixture.dispatch.id },
+        verifiedWorkerCtx(completedFixture.runtime)
+      )
+    ).rejects.toMatchObject({ code: 'dispatch_inactive' })
   })
 })

@@ -258,4 +258,26 @@ describe('v47-v48 bot dispatch migrations', () => {
 
     expectCurrentSchema(path, taskId)
   })
+
+  it('migrates a v52 database and reads old stored dispatch rows with null brief_fetched_at and brief_context', () => {
+    const path = dbPath()
+    const taskId = seedWithDispatch(path)
+    const raw = new Database(path)
+    raw.exec('ALTER TABLE dispatch_contexts DROP COLUMN brief_fetched_at')
+    raw.exec('ALTER TABLE dispatch_contexts DROP COLUMN brief_context')
+    raw.pragma('user_version = 52')
+    raw.close()
+
+    expectCurrentSchema(path, taskId)
+    const db = new OrchestrationDb(path)
+    try {
+      const dispatch = db.getDispatchContext(taskId)
+      expect(dispatch).toBeDefined()
+      expect(dispatch?.assignee_handle).toBe('term_seeded')
+      expect(dispatch?.brief_fetched_at).toBeNull()
+      expect(dispatch?.brief_context).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
 })

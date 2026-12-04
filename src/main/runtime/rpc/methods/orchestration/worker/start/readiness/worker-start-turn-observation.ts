@@ -39,6 +39,8 @@ export async function observeWorkerTurnStart(args: {
   dispatchId?: string
   terminalHandle: string
   prompt: RuntimeTerminalPromptDelivery | undefined
+  /** Carried and pasted pointer starts require `brief_fetched_at` before reporting ready/observed. */
+  requireBriefFetch?: boolean
   timeoutMs?: number
 }): Promise<WorkerTurnStartObservation> {
   if (args.db && args.dispatchId) {
@@ -55,11 +57,8 @@ export async function observeWorkerTurnStart(args: {
       }
     }
   }
-  if (!args.prompt) {
-    return { verdict: 'unsupported' }
-  }
-  const submit = args.prompt.submit
-  if (submit && 'withheldFor' in submit) {
+  const submit = args.prompt?.submit
+  if (submit && 'withheldFor' in submit && args.prompt) {
     // No Enter was written, so no turn can start to observe.
     return {
       verdict: 'unobserved',
@@ -69,6 +68,19 @@ export async function observeWorkerTurnStart(args: {
           ? "Orca typed the brief but did not press Enter: someone typed into the worker's terminal after the paste. Check its prompt holds only the brief, then submit it."
           : `Orca typed the brief but did not press Enter: the screen showed a dialog (${submit.withheldFor}). Answer it in the worker's terminal, then submit the brief.`
     }
+  }
+  if (args.requireBriefFetch) {
+    return observeRequiredBriefFetch({
+      runtime: args.runtime,
+      db: args.db,
+      dispatchId: args.dispatchId,
+      terminalHandle: args.terminalHandle,
+      prompt: args.prompt,
+      timeoutMs: Math.max(0, args.timeoutMs ?? AGENT_PROMPT_EFFECT_TIMEOUT_MS)
+    })
+  }
+  if (!args.prompt) {
+    return { verdict: 'unsupported' }
   }
   const verdict = classifyPromptDelivery(args.prompt)
   if (verdict !== 'unobserved') {
@@ -129,6 +141,112 @@ export async function observeWorkerTurnStart(args: {
     return { verdict: 'unobserved', prompt: observed }
   }
   return { verdict: classifyPromptDelivery(observed), prompt: observed }
+}
+
+async function observeRequiredBriefFetch(args: {
+  runtime: OrcaRuntimeService
+  db?: OrchestrationDb
+  dispatchId?: string
+  terminalHandle: string
+  prompt: RuntimeTerminalPromptDelivery | undefined
+  timeoutMs: number
+}): Promise<WorkerTurnStartObservation> {
+  if (args.prompt?.observation === 'permission') {
+    return { verdict: 'permission', prompt: args.prompt }
+  }
+  if (!args.db || !args.dispatchId) {
+    return { verdict: 'unobserved', ...(args.prompt ? { prompt: args.prompt } : {}) }
+  }
+  const { db, dispatchId } = args
+  const fetchedPrompt = (
+    prompt: RuntimeTerminalPromptDelivery | undefined
+  ): RuntimeTerminalPromptDelivery | undefined =>
+    prompt ? { ...prompt, stages: ['input_accepted', 'turn_started'] } : undefined
+
+  const readFetched = (): WorkerTurnStartObservation | null => {
+    if (!db.getDispatchContextById(dispatchId)?.brief_fetched_at) {
+      return null
+    }
+    if (args.prompt) {
+      args.runtime.forgetTerminalAgentPromptRequest?.(args.terminalHandle, args.prompt)
+    }
+    const prompt = fetchedPrompt(args.prompt)
+    return { verdict: 'observed', ...(prompt ? { prompt } : {}) }
+  }
+
+  const immediate = readFetched()
+  if (immediate) {
+    return immediate
+  }
+  if (args.timeoutMs <= 0) {
+    return { verdict: 'unobserved', ...(args.prompt ? { prompt: args.prompt } : {}) }
+  }
+
+  return new Promise<WorkerTurnStartObservation>((resolve) => {
+    let settled = false
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let unsubscribeBrief: (() => void) | undefined
+
+    const finish = (result: WorkerTurnStartObservation): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      unsubscribeBrief?.()
+      unsubscribeBrief = undefined
+      controller.abort()
+      resolve(result)
+    }
+
+    unsubscribeBrief = db.onDispatchBriefFetched(dispatchId, () => {
+      if (args.prompt) {
+        args.runtime.forgetTerminalAgentPromptRequest?.(args.terminalHandle, args.prompt)
+      }
+      const prompt = fetchedPrompt(args.prompt)
+      finish({ verdict: 'observed', ...(prompt ? { prompt } : {}) })
+    })
+    const raced = readFetched()
+    if (raced) {
+      finish(raced)
+      return
+    }
+
+    // Keep permission-prompt and PTY-replacement fast paths without settling on turn_started alone.
+    if (
+      args.prompt &&
+      args.prompt.observation === 'supported' &&
+      !args.prompt.stages.includes('turn_started')
+    ) {
+      void args.runtime
+        .observeTerminalAgentPrompt(
+          args.terminalHandle,
+          args.prompt,
+          args.timeoutMs,
+          controller.signal
+        )
+        .then(
+          (observed) => {
+            if (observed.observation === 'permission') {
+              finish({ verdict: 'permission', prompt: observed })
+            } else if (observed.observation === 'incarnation_replaced') {
+              finish({ verdict: 'unobserved', prompt: observed })
+            }
+          },
+          () => {
+            // Aborted or unavailable; brief_fetched_at or timeout decides.
+          }
+        )
+    }
+
+    timer = setTimeout(() => {
+      finish({ verdict: 'unobserved', ...(args.prompt ? { prompt: args.prompt } : {}) })
+    }, args.timeoutMs)
+  })
 }
 
 export function describeUnobservedWorkerTurnStart(agent: string | null): string {

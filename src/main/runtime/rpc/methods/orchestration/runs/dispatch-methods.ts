@@ -3,10 +3,9 @@ import { dispatchAccess } from '../access/run-access-rules'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { buildDispatchPreamble } from '../../../../orchestration/workers/launch/worker-dispatch-preamble'
 import {
-  authorizeDispatchBriefAccess,
-  buildStoredDispatchBriefPreamble,
-  buildWindowsDispatchBriefPointer,
-  resolveBriefPointerCliCommand,
+  buildWindowsDispatchBriefPointerForTarget,
+  deliverStoredDispatchBrief,
+  readRuntimeLaunchProfileSettings,
   shouldUseWindowsDispatchBriefPointer
 } from '../../../../orchestration/workers/launch/dispatch-brief-delivery'
 import { resolveDispatchCliTarget } from '../../../../orchestration/workers/launch/orchestration-cli-command'
@@ -196,18 +195,23 @@ export const ORCHESTRATION_DISPATCH_METHODS = [
             const usesBriefPointer = shouldUseWindowsDispatchBriefPointer({
               runsOnNativeWindows: cliTarget.runsOnNativeWindows
             })
-            if (usesBriefPointer && cliTarget.runsInAntigravity !== undefined) {
+            if (usesBriefPointer) {
               db.recordDispatchBriefContext(ctx.id, {
-                runsInAntigravity: cliTarget.runsInAntigravity
+                pointerDelivered: true,
+                ...(cliTarget.runsInAntigravity !== undefined
+                  ? { runsInAntigravity: cliTarget.runsInAntigravity }
+                  : {})
               })
             }
             const turn = usesBriefPointer
               ? {
                   purpose: 'dispatch-brief-pointer' as const,
-                  body: buildWindowsDispatchBriefPointer(
-                    ctx.id,
-                    resolveBriefPointerCliCommand(cliTarget, params.devMode)
-                  ),
+                  body: buildWindowsDispatchBriefPointerForTarget({
+                    dispatchId: ctx.id,
+                    cliTarget,
+                    devMode: params.devMode,
+                    settings: readRuntimeLaunchProfileSettings(runtime)
+                  }),
                   operationId: orchestrationMutation?.requestId ?? ctx.id
                 }
               : {
@@ -291,37 +295,12 @@ export const ORCHESTRATION_DISPATCH_METHODS = [
     permission: 'workspace',
     params: BriefParams,
     access: { kind: 'reads', targets: { dispatch: 'dispatch' } },
-    handler: (params, ctx) => {
-      const { runtime } = ctx
-      const db = runtime.getOrchestrationDb()
-      const dispatch = db.getDispatchContextById(params.dispatch)
-      if (!dispatch) {
-        throw new OrchestrationError(
-          'dispatch_not_found',
-          `Dispatch ${params.dispatch} was not found.`
-        )
-      }
-      const task = db.getTask(dispatch.task_id)
-      if (!task) {
-        throw new OrchestrationError('task_not_found', `Task ${dispatch.task_id} was not found.`)
-      }
-      const { stampFetched } = authorizeDispatchBriefAccess({ dispatch, db, runtime, ctx })
-      const preamble = buildStoredDispatchBriefPreamble({
-        runtime,
-        db,
-        dispatch,
-        task,
-        devMode: params.devMode
+    handler: (params, ctx) =>
+      deliverStoredDispatchBrief({
+        dispatchId: params.dispatch,
+        devMode: params.devMode,
+        runtime: ctx.runtime,
+        ctx
       })
-      const fetchedAt = stampFetched
-        ? db.recordDispatchBriefFetched(dispatch.id)
-        : dispatch.brief_fetched_at
-      return {
-        dispatchId: dispatch.id,
-        taskId: task.id,
-        fetchedAt,
-        preamble
-      }
-    }
   })
 ]

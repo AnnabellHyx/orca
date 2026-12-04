@@ -23,9 +23,9 @@ export type CarriedWorkerReadinessRuntime = Pick<OrcaRuntimeService, 'waitForTer
   Partial<AntigravityAnnouncementDismissRuntime>
 
 /**
- * Carried launches start mid-turn from launch argv, so readiness is the brief-fetched stamp or
- * existing turn-start observation — never composer idle. Blocked screens and exits still surface
- * immediately; timeout hands off to the awaiting-agent background path and its 10-minute report.
+ * Carried launches start mid-turn from launch argv, so readiness requires the brief-fetched stamp
+ * (never turn-start alone or composer idle). Permission prompts, blocked screens and exits still
+ * surface immediately; timeout hands off to the awaiting-agent background path and its 10-minute report.
  */
 export function waitForCarriedWorkerReady(
   runtime: CarriedWorkerReadinessRuntime,
@@ -104,7 +104,7 @@ export function waitForCarriedWorkerReady(
     if (carried.observeTurnStart) {
       void carried.observeTurnStart(timeoutMs, lanes).then(
         (observed) => {
-          if (observed.stages.includes('turn_started') || observed.observation === 'permission') {
+          if (observed.observation === 'permission') {
             carried.onObservedPrompt?.(observed)
             finishResolve(readyWait)
           }

@@ -80,6 +80,34 @@ describe('sidebar and tab labels for brief-pointer prompts and legacy saved prom
     )
   })
 
+  it('recognizes brief-pointer prompts carrying conditional Codex or Antigravity sandbox hints and rejects arbitrary trailing prose', () => {
+    for (const sandboxHint of ['windows-codex', 'antigravity'] as const) {
+      for (const cli of ['orca', 'orca-dev'] as const) {
+        const pointer = buildWindowsDispatchBriefPointer('ctx_7a1e3c9b4d2f', cli, { sandboxHint })
+        expect(getOrcaDispatchBriefPointerDispatchId(pointer)).toBe('ctx_7a1e3c9b4d2f')
+        expect(isOrcaDispatchPrompt(pointer)).toBe(true)
+        expect(
+          getAgentRowPrimaryText({ prompt: pointer, orchestration: makeOrchestration() })
+        ).toBe('Fix Windows worker delivery')
+
+        const wrapped = `${'<pasted_content id="1"> '.repeat(6)}${pointer}</pasted_content>`
+        expect(getOrcaDispatchBriefPointerDispatchId(wrapped)).toBe('ctx_7a1e3c9b4d2f')
+        const compacted = compactDispatchPromptForStatus(
+          wrapped,
+          AGENT_STATUS_MAX_FIELD_LENGTH,
+          normalizeSingleLine
+        )
+        expect(compacted).not.toBeNull()
+        expect(compacted!.length).toBeLessThanOrEqual(AGENT_STATUS_MAX_FIELD_LENGTH)
+        expect(getOrcaDispatchBriefPointerDispatchId(compacted!)).toBe('ctx_7a1e3c9b4d2f')
+      }
+    }
+
+    const withArbitraryTrailingProse = `${buildWindowsDispatchBriefPointer('ctx_7a1e3c9b4d2f', 'orca')} Also refactor foo.ts.`
+    expect(getOrcaDispatchBriefPointerDispatchId(withArbitraryTrailingProse)).toBeNull()
+    expect(isOrcaDispatchPrompt(withArbitraryTrailingProse)).toBe(false)
+  })
+
   it('preserves --dispatch <id> when compacting pointer prompts wrapped in pasted_content tags', () => {
     const pointer = buildWindowsDispatchBriefPointer('ctx_7a1e3c9b4d2f', 'orca')
     const wrapped = `${'<pasted_content id="1"> '.repeat(6)}${pointer}</pasted_content>`

@@ -1,3 +1,4 @@
+import { parseDispatchBriefContext } from '../../db/dispatch-context/dispatch-brief'
 import type { OrchestrationDb } from '../../db/orchestration-db'
 import {
   formatWorkingTurnFence,
@@ -38,9 +39,17 @@ export function observeWorkerWorking(
 
 /** A turn seen begin proves a start left unknown ran: its worker is ready. */
 export function confirmUnknownWorkerStart(db: OrchestrationDb, dispatchId: string): void {
+  const dispatch = db.getDispatchContextById(dispatchId)
   if (
     db.getWorkerDispatch(dispatchId)?.state !== 'start_unknown' ||
-    db.getDispatchContextById(dispatchId)?.status !== 'pending'
+    dispatch?.status !== 'pending'
+  ) {
+    return
+  }
+  // Pointer starts are only proven once the worker actually fetches its task brief.
+  if (
+    dispatch.brief_fetched_at === null &&
+    parseDispatchBriefContext(dispatch.brief_context)?.pointerDelivered === true
   ) {
     return
   }

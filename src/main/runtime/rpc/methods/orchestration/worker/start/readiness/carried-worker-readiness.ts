@@ -23,6 +23,7 @@ export function createCarriedWorkerReadiness(args: {
   carriedPrompt: CarriedWorkerPromptReadiness
   promptDelivery: () => RuntimeTerminalPromptDelivery | undefined
 } {
+  args.db.recordDispatchBriefContext(args.dispatchId, { pointerDelivered: true })
   const baseline = args.runtime.registerCarriedLaunchPromptDelivery(
     args.handle,
     args.agent,
