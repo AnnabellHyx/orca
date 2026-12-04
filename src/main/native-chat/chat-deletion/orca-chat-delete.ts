@@ -249,8 +249,8 @@ export async function deleteOrcaChat(
       })
     : null
   for (const record of chat.records) {
-    // Non-bot chats (or a bot chat whose Home target couldn't be resolved) unbind their Runs.
-    if (!handover?.targetSessionId) {
+    // Unbind Runs for non-bot chats, unresolved targets, or finished Runs intentionally not carried over.
+    if (!handover?.handedOver) {
       retireChatRuns(runtime, record.sessionId)
     }
     // An agent the terminal host still keeps for it (or its kept output) goes with it.

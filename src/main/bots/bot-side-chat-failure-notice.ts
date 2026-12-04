@@ -22,8 +22,9 @@ export async function notifySideChatTurnFailure(
 ): Promise<boolean> {
   try {
     if (
+      !detail.error ||
       detail.why === 'failed-continues' ||
-      detail.error?.kind === 'providerRetrying' ||
+      detail.error.kind === 'providerRetrying' ||
       isSenderOwnRejection(detail.error)
     ) {
       return false
@@ -91,7 +92,7 @@ export async function notifySideChatTurnFailure(
         sideChatFailure: chatRoot,
         botId: bot.id,
         requestId: failure.id,
-        failureKind: detail.error?.kind ?? null,
+        failureKind: detail.error.kind,
         itemNumbers: work.items.map((item) => item.number).sort((a, b) => a - b),
         dispatchIds: work.workers.map((worker) => worker.id)
       }

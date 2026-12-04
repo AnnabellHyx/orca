@@ -36,7 +36,7 @@ export async function closeReplacedBotChat(
           ...(options.targetSessionId ? { targetSessionId: options.targetSessionId } : {})
         })
       : null
-    if (!handover?.targetSessionId) {
+    if (!handover?.handedOver) {
       retireChatRuns(runtime, sessionId)
     }
   }
@@ -60,7 +60,7 @@ export async function handOverReplacedBotChatRuns(
     reason: 'replaced',
     targetSessionId: nextSessionId
   })
-  if (!handover.targetSessionId) {
+  if (!handover.handedOver) {
     retireChatRuns(runtime, replaced)
   }
 }

@@ -425,7 +425,8 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     })
 
     expect(await deleteOrcaChat(runtime, IDLE_SIDE)).toEqual({ outcome: 'deleted' })
-    expect(currentRunCoordinatorOrcaSessionId(db.getRun(finishedRun.id)!)).toBe(HOME)
+    // Finished Runs with no active workers, unread mail, or pending questions unbind instead of accumulating on Home.
+    expect(currentRunCoordinatorOrcaSessionId(db.getRun(finishedRun.id)!)).toBeNull()
     expect(messagesFor(db, HOME)).toEqual([])
     expect(notified).toEqual([])
 

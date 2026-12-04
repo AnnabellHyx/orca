@@ -54,8 +54,11 @@ export async function closeMemberChat(
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
   const chatTitle =
     readAgentSessionRecordStore()?.getRecord(member.sessionId)?.conversationName ?? null
-  await closeStructuredAgentSessionChild(member.sessionId, { runtime, skipBotHandover: true })
-  const bot = runtime.bots.list().find((entry) => entry.id === member.botId)
+  const { stopped } = await closeStructuredAgentSessionChild(member.sessionId, {
+    runtime,
+    skipBotHandover: true
+  })
+  const bot = stopped ? runtime.bots.list().find((entry) => entry.id === member.botId) : undefined
   if (!bot) {
     return
   }

@@ -23,36 +23,24 @@ export type ActiveDispatchSummary = { id: string; title: string | null }
 
 export const shortNoticeHash = (parts: readonly unknown[]): string =>
   createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)
-
-export function cleanInlineText(text: string | null | undefined, maxChars: number): string | null {
-  const cleaned = text?.replace(/\s+/g, ' ').trim()
-  return !cleaned
-    ? null
-    : cleaned.length > maxChars
-      ? `${cleaned.slice(0, maxChars - 1)}…`
-      : cleaned
+export const resolveChatRoot = (id: string): string =>
+  isOrcaSessionId(id) ? canonicalOrcaSessionId(id) : id
+export function cleanInlineText(text: string | null | undefined, max: number): string | null {
+  const s = text?.replace(/\s+/g, ' ').trim()
+  return !s ? null : s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
+export const sideChatLabel = (chatId: string, title: string | null | undefined): string =>
+  cleanInlineText(title, TITLE_MAX)
+    ? `"${cleanInlineText(title, TITLE_MAX)}" (chat:${chatId})`
+    : `chat:${chatId}`
+export const sideChatSubjectName = (chatId: string, title: string | null | undefined): string =>
+  cleanInlineText(title, 50) ? `"${cleanInlineText(title, 50)}"` : chatId.slice(0, 8)
 
-export const sideChatLabel = (chatId: string, chatTitle: string | null | undefined): string => {
-  const title = cleanInlineText(chatTitle, TITLE_MAX)
-  return title ? `"${title}" (chat:${chatId})` : `chat:${chatId}`
-}
-
-export const sideChatSubjectName = (chatId: string, chatTitle: string | null | undefined): string =>
-  cleanInlineText(chatTitle, 50) ? `"${cleanInlineText(chatTitle, 50)}"` : chatId.slice(0, 8)
-
-export const resolveChatRoot = (sessionId: string): string =>
-  isOrcaSessionId(sessionId) ? canonicalOrcaSessionId(sessionId) : sessionId
-
-export function collectCandidateOrcaIds(
-  sessionIds: readonly string[],
-  chatId?: string
-): OrcaSessionId[] {
+export function collectCandidateOrcaIds(sessionIds: readonly string[], chatId?: string) {
   const ids = new Set<OrcaSessionId>()
   for (const raw of chatId ? [...sessionIds, chatId] : sessionIds) {
     if (isOrcaSessionId(raw)) {
-      ids.add(raw)
-      ids.add(canonicalOrcaSessionId(raw))
+      ids.add(raw).add(canonicalOrcaSessionId(raw))
     }
   }
   return [...ids]
@@ -167,11 +155,9 @@ export async function readSideChatActiveWork(
   const store = options.includeItems
     ? await runtime.botItems?.existingStore?.().catch(() => null)
     : null
-  const listed = store
-    ? await store
-        .openInChats(botId, [...new Set([...fromIds, chatId])], NOTICE_LIMIT)
-        .catch(() => null)
-    : null
+  const listed = await store
+    ?.openInChats(botId, [...new Set([...fromIds, chatId])], NOTICE_LIMIT)
+    .catch(() => null)
   return { ...runs, items: listed?.items ?? [], totalItems: listed?.total ?? 0 }
 }
 
@@ -253,10 +239,7 @@ export function postSideChatNotice(
   runtime.notifyMessageArrived?.(to, n.type)
 }
 
-export async function resolveBotHomeNoticeTarget(
-  runtime: OrcaRuntimeService,
-  bot: Bot
-): Promise<OrcaSessionId | null> {
+export async function resolveBotHomeNoticeTarget(runtime: OrcaRuntimeService, bot: Bot) {
   const { botHomeMailSession } = await import('./bot-mail-chat')
   const home = await botHomeMailSession(runtime, bot)
   return isOrcaSessionId(home) ? canonicalOrcaSessionId(home) : null

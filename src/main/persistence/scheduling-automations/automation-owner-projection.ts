@@ -107,58 +107,53 @@ export function automationWorkspaceSshPin(
     : { targetId, generation: sshTargetGenerationForConnection(state, targetId) }
 }
 
-const projectionCtxCache = new WeakMap<
-  PersistedState,
-  { deps: readonly unknown[]; ctx: AutomationProjectionContext }
->()
+function buildReposById(repos: readonly Repo[]) {
+  const byId = new Map<string, Repo[]>()
+  for (const repo of repos) {
+    const rows = byId.get(repo.id) ?? []
+    rows.push(repo)
+    byId.set(repo.id, rows)
+  }
+  return byId
+}
 
 export function automationProjectionContext(
   state: PersistedState,
   storageAuthority: AutomationStorageAuthority,
   withUsage: boolean
 ): AutomationProjectionContext {
-  const deps = !withUsage
-    ? [storageAuthority, state.repos, state.sshTargets, state.folderWorkspaces, state.projectGroups]
-    : null
-  const cached = deps ? projectionCtxCache.get(state) : undefined
-  if (cached && deps && cached.deps.every((v, i) => v === deps[i])) {
-    return cached.ctx
-  }
-  const reposById = new Map<string, Repo[]>()
-  for (const repo of state.repos) {
-    const rows = reposById.get(repo.id) ?? []
-    rows.push(repo)
-    reposById.set(repo.id, rows)
-  }
+  let reposById: Map<string, Repo[]> | undefined
+  let targetIdByGeneration: Map<number, string> | undefined
+  const getReposById = () => (reposById ??= buildReposById(state.repos))
   const usage = withUsage ? automationUsageSummaries(state) : null
-  const targetIdByGeneration = new Map(
-    (state.sshTargets ?? []).flatMap((target) =>
-      target.generation === undefined ? [] : [[target.generation, target.id] as const]
-    )
-  )
-  const ctx: AutomationProjectionContext = {
+  return {
     storageAuthority,
     requiresHostReselection: (automation) =>
       resolveAutomationWorkspaceHost(folderWorkspaceHostState(state), automation.workspaceId)
         .kind === 'unpinned' &&
       automationRequiresHostReselection(
         automation,
-        reposById.get(automation.runContext?.repoId ?? automation.projectId) ?? []
+        getReposById().get(automation.runContext?.repoId ?? automation.projectId) ?? []
       ),
     sshTargetGeneration: (targetId) => sshTargetGenerationForConnection(state, targetId),
-    sshTargetIdForGeneration: (generation) => targetIdByGeneration.get(generation),
+    sshTargetIdForGeneration: (generation) =>
+      (targetIdByGeneration ??= new Map(
+        (state.sshTargets ?? []).flatMap((target) =>
+          target.generation === undefined ? [] : [[target.generation, target.id] as const]
+        )
+      )).get(generation),
     repoConnectionId: (repoId, automation) => {
-      const repo = findAutomationRepo(reposById.get(repoId) ?? [], repoId, automation?.runContext)
+      const repo = findAutomationRepo(
+        getReposById().get(repoId) ?? [],
+        repoId,
+        automation?.runContext
+      )
       return repo ? getRepoSshConnectionId(repo) : undefined
     },
     workspaceHost: (automation) =>
       resolveAutomationWorkspaceHost(folderWorkspaceHostState(state), automation.workspaceId),
     ...(usage ? { usageSummary: (id: string) => usage.get(id) ?? null } : {})
   }
-  if (deps) {
-    projectionCtxCache.set(state, { deps, ctx })
-  }
-  return ctx
 }
 
 function projectionInputs(state: PersistedState): readonly unknown[] {
