@@ -89,13 +89,11 @@ function asyncItemsRemote(store: BotItemsStore): BotItemsRemote {
 function makeFakeHost(
   records: Map<string, ReturnType<typeof agentSessionConversationView>>,
   options: {
-    usageLimitState?:
-      | {
-          state: 'scheduled' | 'off' | 'cancelled' | 'failed'
-          turnItemId?: string
-          resetsAt?: number
-        }
-      | undefined
+    usageLimitState?: {
+      state: 'scheduled' | 'off' | 'cancelled' | 'failed'
+      turnItemId?: string
+      resetsAt?: number
+    }
     usageLimitDisposition?: 'pending' | 'ended' | 'ambiguous'
     statusSummary?: { status: 'idle' | 'working' | 'attention' | null; turnOutcome?: string }
     clearedFrom?: Map<string, string>
@@ -122,10 +120,7 @@ function makeFakeHost(
     operationWindow: async () => ({ snapshot: { items: [], submissions: [] } })
   }
   const host = {
-    deps: {
-      store,
-      logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() }
-    },
+    deps: { store, logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } },
     reads: {
       agentStarting: () => false,
       startWindingDown: () => false,
@@ -153,20 +148,17 @@ function makeFakeHost(
 }
 
 function messagesFor(db: OrchestrationDb, sessionId: OrcaSessionId) {
+  type MsgRow = Record<
+    'id' | 'from_handle' | 'to_handle' | 'type' | 'priority' | 'subject' | 'body',
+    string
+  > & {
+    payload: string | null
+    read: number
+  }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: matches SQLite messages table columns queried in this test helper.
   return db.db
     .prepare('SELECT * FROM messages WHERE to_handle = ? ORDER BY sequence ASC')
-    .all(formatOrcaSessionAddress(sessionId)) as {
-    id: string
-    from_handle: string
-    to_handle: string
-    type: string
-    priority: string
-    subject: string
-    body: string
-    payload: string | null
-    read: number
-  }[]
+    .all(formatOrcaSessionAddress(sessionId)) as MsgRow[]
 }
 
 const attachRig = (
@@ -200,7 +192,6 @@ const createCoordRun = (
     coordinatorPaneKey: null,
     coordinatorOrcaSessionId
   })
-
 const addDispatch = (db: OrchestrationDb, taskId: string, assigneeHandle: string) =>
   db.createDispatchContext({
     taskId,
@@ -313,6 +304,20 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
       notifyMessageArrived: (to: string, type: string) => notified.push([to, type])
     })
 
+    // A refused delete commit must not move Runs/automations or post a deleted notice to Home Chat.
+    vi.spyOn(rig.store, 'forgetChat').mockRejectedValueOnce(new Error('journal write failed'))
+    expect(await deleteOrcaChat(runtime, SIDE)).toEqual({
+      outcome: 'refused',
+      reason: 'unavailable'
+    })
+    expect([
+      !!rig.store.getRecord(SIDE),
+      currentRunCoordinatorOrcaSessionId(db.getRun(run.id)!),
+      updatedBatches.length,
+      messagesFor(db, HOME).length,
+      notified.length
+    ]).toEqual([true, SIDE, 0, 0, 0])
+
     expect(await deleteOrcaChat(runtime, SIDE)).toEqual({ outcome: 'deleted' })
 
     // Run moved to Home Chat (not unbound) and unread report repointed.
@@ -320,23 +325,24 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     expect(db.getMessageById(report.id)).toMatchObject({ read: 0, delivered_at: null })
 
     // Chat-bound automation without homeIfGone was retargeted to Home Chat in one batch call.
-    expect(updatedBatches).toHaveLength(1)
-    expect(updatedBatches[0]).toHaveLength(1)
-    expect(updatedBatches[0]?.[0]).toMatchObject({
+    const retargeted = updatedBatches[0]?.[0]
+    expect(updatedBatches.map((b) => b.length)).toEqual([1])
+    expect(retargeted).toMatchObject({
       id: 'auto-watch-1',
       updates: { bot: { botId: bot.id, runsIn: 'chat', resultsTo: 'chat' } }
     })
-    expect(updatedBatches[0]?.[0]?.updates.bot?.chat).toBeUndefined()
+    expect(retargeted?.updates.bot?.chat).toBeUndefined()
 
     // One custody notice arrived in Home Chat naming the deleted side chat, item, worker, and wait.
-    const homeMessages = messagesFor(db, HOME)
-    expect(homeMessages).toHaveLength(1)
-    expect(homeMessages[0]?.from_handle).toBe(BOT_SIDE_CHAT_NOTICE_SENDER)
-    expect(homeMessages[0]?.type).toBe('status')
-    expect(homeMessages[0]?.subject).toContain('Fix PR checks')
-    expect(homeMessages[0]?.body).toContain(`#${item.number}`)
-    expect(homeMessages[0]?.body).toContain(`dispatch:${dispatch.id}`)
-    expect(homeMessages[0]?.body).toContain('Watch PR #42')
+    const [notice, ...rest] = messagesFor(db, HOME)
+    expect(rest).toEqual([])
+    expect([notice?.from_handle, notice?.type]).toEqual([BOT_SIDE_CHAT_NOTICE_SENDER, 'status'])
+    expect(notice?.subject).toContain('Fix PR checks')
+    expect(
+      [`#${item.number}`, `dispatch:${dispatch.id}`, 'Watch PR #42'].every((s) =>
+        notice?.body.includes(s)
+      )
+    ).toBe(true)
     expect(notified).toEqual([[formatOrcaSessionAddress(HOME), 'status']])
   })
 
