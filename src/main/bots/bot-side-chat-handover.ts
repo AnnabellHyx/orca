@@ -132,8 +132,13 @@ export async function handOverBotChatToHome(
       return EMPTY
     }
     const target =
-      targetSessionId !== undefined ? explicit : await work.resolveBotHomeNoticeTarget(runtime, bot)
+      targetSessionId !== undefined
+        ? explicit
+        : await work.resolveBotHomeNoticeTarget(runtime, bot).catch(() => null)
     if (!target || (!isReplaced && work.resolveChatRoot(target) === chatId)) {
+      await (!target && (isReplaced || !isHome)
+        ? retargetChatBoundAutomations(runtime, autos)
+        : undefined)
       return { handedOver: false, targetSessionId: target, notified: false }
     }
     const matched = syncRuns ? autos : chatAutomations(runtime, bot.id, matchIds)
@@ -225,13 +230,12 @@ export async function notifySideChatTurnFailure(
     const store = readAgentSessionRecordStore()
     const record = store?.getRecord(sessionId) ?? null
     const chatRoot = work.botSideChatRoot(bot, sessionId, runtime.lookAround, record)
-    if (!chatRoot) {
-      return false
-    }
-    const db = runtime.getOrchestrationDb()
-    const noticeId = `msg_sidefail_${chatRoot.slice(0, 8)}_${kind}_${id}`
+    const db = chatRoot ? runtime.getOrchestrationDb() : null
+    const noticeId = chatRoot ? `msg_sidefail_${chatRoot.slice(0, 8)}_${kind}_${id}` : ''
     const knownHome = work.toOrcaId(bot.chatSessionId)
     if (
+      !chatRoot ||
+      !db ||
       db.getMessageById(noticeId) ||
       (knownHome && work.hasUnreadSideChatNotice(db, knownHome, 'sideChatFailure', chatRoot)) ||
       !(await isFailureUnrecovered(failure, err))

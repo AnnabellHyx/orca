@@ -129,7 +129,7 @@ export function readSideChatRuns(
   if (bound.length) {
     const r = sqlIn(bound)
     const m = sqlIn(bound.map((id) => `run:${id}`))
-    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT run_id FROM remote_placements WHERE run_id ${r.clause} AND state = 'reserved' UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${m.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${r.clause} AND status = 'pending'`
+    const sql = `SELECT DISTINCT run_id FROM dispatch_contexts WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') UNION SELECT DISTINCT run_id FROM remote_dispatches WHERE run_id ${r.clause} AND status IN ('pending', 'dispatched') AND task_settled_here = 0 UNION SELECT DISTINCT l.run_id FROM remote_run_links l JOIN remote_placements rp ON rp.conversation_id = l.conversation_id WHERE l.run_id ${r.clause} AND l.state = 'open' AND rp.state = 'reserved' UNION SELECT DISTINCT substr(to_handle, 5) AS run_id FROM messages WHERE to_handle ${m.clause} AND read = 0 AND delivery_contract = 'current_delivery' UNION SELECT DISTINCT run_id FROM question_threads WHERE run_id ${r.clause} AND status = 'pending'`
     runIds = rowIds(
       db.db.prepare(sql).all(...r.args, ...r.args, ...r.args, ...m.args, ...r.args),
       'run_id'
@@ -145,7 +145,7 @@ export function readSideChatRuns(
   if (!hasActiveRuns && includeCreated && fromIds.length) {
     const q = sqlIn(fromIds.map((id) => `session:${id}`))
     const f = sqlIn(fromIds)
-    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_placements WHERE creator_orca_session_id ${f.clause} AND state = 'reserved' LIMIT 1`
+    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_run_links l CROSS JOIN remote_placements rp ON rp.conversation_id = l.conversation_id WHERE l.state = 'open' AND rp.creator_orca_session_id ${f.clause} AND rp.state = 'reserved' LIMIT 1`
     hasActiveRuns = db.db.prepare(qSql).get(...q.args, ...q.args, ...f.args) !== undefined
   }
   const finishedRunIds = bound.filter((id) => !activeRunSet.has(id))

@@ -641,6 +641,12 @@ describe('bot side-chat close, delete, replace, and failure handover to Home Cha
     const reservedRemoteTask = liveDb.createTask({ runId: reservedRemoteRun.id, spec: 'remote' })
     liveDb.db
       .prepare(
+        `INSERT INTO remote_run_links (conversation_id, run_id, environment_id, peer_fingerprint, home_fingerprint, state)
+         VALUES ('conv_1', ?, 'env_1', 'peer_fp', 'home_fp', 'open')`
+      )
+      .run(reservedRemoteRun.id)
+    liveDb.db
+      .prepare(
         `INSERT INTO remote_placements (task_id, run_id, environment_id, conversation_id, state, request_key, prior_task_status, creator_orca_session_id)
          VALUES (?, ?, 'env_1', 'conv_1', 'reserved', 'req_1', 'pending', ?)`
       )
