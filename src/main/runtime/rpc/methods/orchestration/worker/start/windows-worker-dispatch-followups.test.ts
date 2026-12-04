@@ -12,12 +12,17 @@ import {
 import { buildWindowsDispatchBriefPointer } from '../../../../../../../shared/orchestration/workers/dispatch-brief-pointer'
 import { OrcaRuntimeService } from '../../../../../orca-runtime'
 import { OrchestrationDb } from '../../../../../orchestration/db/orchestration-db'
+import { deliverStoredDispatchBrief } from '../../../../../orchestration/workers/launch/dispatch-brief-delivery'
+import { buildWindowsDispatchBriefPointerWithHint } from '../../../../../orchestration/workers/launch/windows-brief-pointer-sandbox-hint'
 import { TerminalWorkerTurnStops } from '../../../../../orchestration/workers/turn-stops/terminal-worker-turn-stops'
 import { createWorkerLaunchReceipt } from './launch/worker-launch-preferences'
 import { resolveWindowsWorkerStartupPrompt } from './launch/windows-worker-startup-prompt'
 import { EXISTING_WORKTREE_SETUP } from './placement/worker-start-agent-placement'
+import { createCarriedWorkerReadiness } from './readiness/carried-worker-readiness'
 import { deliverWorkerDispatchPreamble } from './readiness/deliver-worker-dispatch-preamble'
+import { handOverWhenReady } from './readiness/placed-worker-readiness'
 import { deliverAndSettleWorkerStartReadiness } from './readiness/worker-start-readiness-settlement'
+import { cancelWorkerStartWait } from './readiness/worker-start-waits'
 
 const FIXED_TEST_TIME_MS = 1_767_225_600_000
 const DISPATCH_ID = 'ctx_7a1e3c9b4d2f'
@@ -69,10 +74,17 @@ function makeWindowsStore(overrides?: {
 
 describe('Windows worker task delivery follow-ups (STA-22777)', () => {
   const openDbs: OrchestrationDb[] = []
+  const activeWaits: string[] = []
 
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+    while (activeWaits.length > 0) {
+      const dispatchId = activeWaits.pop()
+      if (dispatchId) {
+        cancelWorkerStartWait(dispatchId)
+      }
+    }
     while (openDbs.length > 0) {
       openDbs.pop()?.close()
     }
@@ -237,7 +249,7 @@ describe('Windows worker task delivery follow-ups (STA-22777)', () => {
     })
     expect(pasted.usesBriefPointer).toBe(true)
     expect(sent).toEqual([
-      buildWindowsDispatchBriefPointer(dispatch.id, 'orca', { sandboxHint: 'windows-codex' })
+      buildWindowsDispatchBriefPointerWithHint(dispatch.id, 'orca', 'windows-codex')
     ])
   })
 
@@ -421,5 +433,172 @@ describe('Windows worker task delivery follow-ups (STA-22777)', () => {
     expect(legacyMail).toBeDefined()
     expect(legacyMail!.body).not.toContain('brief_fetched_at')
     expect(db.getDispatchContextById(legacyDispatch.id)?.brief_fetched_at).toBeNull()
+  })
+
+  it('stamps brief_fetched_at and reaches ready when a worker calls brief from a scrubbed env (no token or no ORCA_* vars)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(FIXED_TEST_TIME_MS)
+
+    for (const scrubbedCase of [
+      {
+        label: 'handle-only (KEY/TOKEN scrubbed)',
+        ctx: { orchestrationCompatibilityEvidence: { terminalHandle: 'term_worker' } }
+      },
+      {
+        label: 'handle + pane without launch token (filtered shell_environment_policy)',
+        ctx: {
+          orchestrationCompatibilityEvidence: {
+            terminalHandle: 'term_worker',
+            paneKey: 'tab_w:leaf_w'
+          }
+        }
+      },
+      {
+        label: 'fully stripped ORCA_* env (Windows core inherit)',
+        ctx: {}
+      }
+    ]) {
+      const db = new OrchestrationDb(':memory:')
+      openDbs.push(db)
+      const run = db.createRun({
+        objective: `Scrubbed env brief fetch: ${scrubbedCase.label}`,
+        coordinatorHandle: 'term_coord',
+        coordinatorPaneKey: 'tab_c:leaf_c'
+      })
+      const { task, dispatch } = db.createStartingWorkerDispatch({
+        creator: { kind: 'terminal', handle: 'term_coord', paneKey: 'tab_c:leaf_c' },
+        maxDepth: 4,
+        taskSpec: 'Complete task from scrubbed env',
+        taskRunId: run.id,
+        startOptions: { agent: 'codex' },
+        runtimeEpoch: 'epoch_1'
+      })
+      activeWaits.push(dispatch.id)
+      db.prepareStartingWorkerAuthority({
+        dispatchId: dispatch.id,
+        handle: 'term_worker',
+        paneKey: 'tab_w:leaf_w',
+        processIncarnation: 'inc_1',
+        worktreeId: 'repo_1::C:\\Users\\alice\\repo',
+        effects: [],
+        setupState: 'not_applicable',
+        terminalOwnership: 'created'
+      })
+
+      const runtime = new OrcaRuntimeService(null)
+      runtime.setOrchestrationDb(db)
+      vi.spyOn(runtime, 'getTerminalOrchestrationCliTarget').mockReturnValue({
+        cliCommand: 'orca',
+        runsOnNativeWindows: true,
+        runsInAntigravity: false,
+        agent: 'codex'
+      })
+      vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation((handle) =>
+        handle === 'term_worker' ? 'tab_w:leaf_w' : null
+      )
+      vi.spyOn(runtime, 'verifyOrchestrationCompatibilityCaller').mockReturnValue(null)
+      vi.spyOn(runtime, 'waitForTerminal').mockImplementation(
+        (_handle, opts) =>
+          new Promise((_resolve, reject) => {
+            opts?.signal?.addEventListener('abort', () => reject(new Error('request_aborted')), {
+              once: true
+            })
+          })
+      )
+      vi.spyOn(runtime, 'getTerminalPromptRequestBinding').mockReturnValue({
+        ptyId: 'pty_1',
+        processIncarnation: 'inc_1',
+        generation: 1
+      })
+      vi.spyOn(runtime, 'observeTerminalAgentPrompt').mockImplementation(
+        (_handle, _prompt, _timeoutMs, signal) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(new Error('request_aborted')), {
+              once: true
+            })
+          })
+      )
+
+      const requestId = `req_scrubbed_${dispatch.id}`
+      const carried = createCarriedWorkerReadiness({
+        runtime,
+        db,
+        dispatchId: dispatch.id,
+        handle: 'term_worker',
+        agent: 'codex',
+        requestId
+      })
+      const launchReceipt = createWorkerLaunchReceipt({ agent: 'codex' })
+      const startedAt = Date.now()
+      const effects: Parameters<typeof deliverAndSettleWorkerStartReadiness>[0]['effects'] = []
+      const readyPromise = handOverWhenReady({
+        runtime,
+        structuredSession: null,
+        workerChat: false,
+        setupStage: {
+          db,
+          dispatchId: dispatch.id,
+          worktreeId: 'repo_1::C:\\Users\\alice\\repo',
+          terminalHandle: 'term_worker',
+          setup: EXISTING_WORKTREE_SETUP,
+          effects
+        },
+        readiness: {
+          agent: 'codex',
+          reusesTerminal: false,
+          carriedPrompt: carried.carriedPrompt
+        },
+        timeoutMs: 10_000,
+        readinessDeadline: startedAt + 10_000,
+        launchedAt: startedAt,
+        receipt: {
+          runId: run.id,
+          taskId: task.id,
+          launch: launchReceipt,
+          mode: TERMINAL_MODE,
+          warning: undefined
+        },
+        onSetupFailed: () => undefined,
+        handOver: (deliveryDeadline = startedAt + 10_000) =>
+          deliverAndSettleWorkerStartReadiness({
+            runtime,
+            db,
+            run,
+            task,
+            dispatchId: dispatch.id,
+            dispatchDepth: dispatch.depth,
+            structuredSession: null,
+            terminalHandle: 'term_worker',
+            coordinatorHandle: 'term_coord',
+            devMode: false,
+            requestId,
+            agent: 'codex',
+            launchedAgent: 'codex',
+            startupPromptCarried: true,
+            carriedPromptDelivery: carried.promptDelivery(),
+            setupReceipt: EXISTING_WORKTREE_SETUP,
+            launchReceipt,
+            mode: TERMINAL_MODE,
+            timeoutMs: 10_000,
+            readinessDeadline: deliveryDeadline,
+            effects,
+            terminalRevealWarning: undefined,
+            onStage: () => undefined
+          }),
+        bindTerminal: () => undefined,
+        onHandedOver: () => undefined,
+        fail: async () => undefined
+      })
+
+      await vi.advanceTimersByTimeAsync(100)
+      const brief = deliverStoredDispatchBrief({
+        dispatchId: dispatch.id,
+        runtime,
+        ctx: scrubbedCase.ctx
+      })
+      expect(brief.fetchedAt).toEqual(expect.any(String))
+      expect(db.getDispatchContextById(dispatch.id)?.brief_fetched_at).toBe(brief.fetchedAt)
+      expect(await readyPromise).toMatchObject({ state: 'ready', turnStart: 'observed' })
+    }
   })
 })

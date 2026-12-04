@@ -5,9 +5,9 @@ import { agentPromptRidesLaunchCommand } from '../../../../../../../../shared/ag
 import { getRepoSshConnectionId } from '../../../../../../../../shared/execution-host/execution-host'
 import type { AgentLaunchProfileSettings } from '../../../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import {
-  buildWindowsDispatchBriefPointer,
+  buildWindowsDispatchBriefPointerWithHint,
   resolveWindowsBriefPointerSandboxHint
-} from '../../../../../../../../shared/orchestration/workers/dispatch-brief-pointer'
+} from '../../../../../../orchestration/workers/launch/windows-brief-pointer-sandbox-hint'
 import {
   isWslShellName,
   resolveLocalWindowsTerminalRuntimeOptions
@@ -84,7 +84,7 @@ export async function resolveWindowsWorkerStartupPrompt(args: {
     agent: args.agent,
     settings: targetSettings
   })
-  return buildWindowsDispatchBriefPointer(args.dispatchId, cli, { sandboxHint })
+  return buildWindowsDispatchBriefPointerWithHint(args.dispatchId, cli, sandboxHint)
 }
 
 async function resolveNativeWindowsTerminalLaunchSettings(args: {

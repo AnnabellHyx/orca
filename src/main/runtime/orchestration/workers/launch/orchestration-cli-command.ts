@@ -14,7 +14,7 @@ import type { AgentLaunchProfileSettings } from '../../../../../shared/agent-lau
 import {
   resolveWindowsBriefPointerSandboxHint,
   type WindowsDispatchBriefSandboxHint
-} from '../../../../../shared/orchestration/workers/dispatch-brief-pointer'
+} from './windows-brief-pointer-sandbox-hint'
 import {
   readStructuredAgentSessionRecord,
   resolveStructuredWorkerIdentity,

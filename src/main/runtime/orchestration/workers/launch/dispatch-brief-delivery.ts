@@ -1,9 +1,6 @@
 import type { AgentLaunchProfileSettings } from '../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { formatOrcaSessionAddress } from '../../../../../shared/agent-session/identity/orca-session-address'
-import {
-  buildWindowsDispatchBriefPointer,
-  resolveWindowsBriefPointerSandboxHint
-} from '../../../../../shared/orchestration/workers/dispatch-brief-pointer'
+import { buildWindowsDispatchBriefPointer } from '../../../../../shared/orchestration/workers/dispatch-brief-pointer'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import type { RpcContext } from '../../../rpc/core'
 import { orcaSessionIdOrHandle } from '../../addressing/orchestration-party'
@@ -18,6 +15,10 @@ import {
   type OrchestrationCliTarget
 } from './orchestration-cli-command'
 import { confirmUnknownWorkerStart } from '../turn-stops/worker-working-observation'
+import {
+  buildWindowsDispatchBriefPointerWithHint,
+  resolveWindowsBriefPointerSandboxHint
+} from './windows-brief-pointer-sandbox-hint'
 import { buildDispatchPreamble } from './worker-dispatch-preamble'
 
 export { buildWindowsDispatchBriefPointer }
@@ -68,7 +69,7 @@ export function buildWindowsDispatchBriefPointerForTarget(args: {
           agent: args.cliTarget?.agent,
           runsInAntigravity: args.cliTarget?.runsInAntigravity
         }))
-  return buildWindowsDispatchBriefPointer(args.dispatchId, cli, { sandboxHint })
+  return buildWindowsDispatchBriefPointerWithHint(args.dispatchId, cli, sandboxHint)
 }
 
 function readWorkerStartAgent(db: OrchestrationDb, dispatchId: string): string | null {
@@ -143,7 +144,7 @@ export function buildStoredDispatchBriefPreamble(args: {
   return briefContext?.gateContext ? `${preamble}${briefContext.gateContext}` : preamble
 }
 
-/** Authorize `orchestration.brief`: allow the assigned worker, its creator/Run coordinator, or unattributed local shells; reject foreign workers/Runs. Only a verified assignee stamps `brief_fetched_at`. */
+/** Authorize `orchestration.brief`: allow the assigned worker, its creator/Run coordinator, or unattributed local shells; reject foreign workers/Runs. */
 export function authorizeDispatchBriefAccess(args: {
   dispatch: DispatchContextRow
   db: OrchestrationDb
@@ -189,15 +190,12 @@ export function authorizeDispatchBriefAccess(args: {
 
   const evidence = ctx.orchestrationCompatibilityEvidence
   const authority = ctx.orchestrationCompatibilityCallerAuthority
-  const attested = evidence
-    ? runtime.verifyOrchestrationCompatibilityCaller(evidence, {
-        currentRuntimeLaunchSufficient: true
-      })
-    : null
-  const verified = attested ?? authority ?? null
-  const callerHandle = verified?.terminalHandle ?? evidence?.terminalHandle ?? null
+  const attested = evidence ? runtime.verifyOrchestrationCompatibilityCaller(evidence) : null
+  const callerHandle =
+    attested?.terminalHandle ?? authority?.terminalHandle ?? evidence?.terminalHandle ?? null
   const callerPaneKey =
-    verified?.paneKey ??
+    attested?.paneKey ??
+    authority?.paneKey ??
     (callerHandle ? runtime.getTerminalPaneKey(callerHandle) : null) ??
     evidence?.paneKey ??
     null
@@ -210,7 +208,7 @@ export function authorizeDispatchBriefAccess(args: {
         isEquivalentPaneKey(callerPaneKey, targetPaneKey))
 
     if (matches(dispatch.assignee_handle, dispatch.assignee_pane_key)) {
-      return { stampFetched: verified !== null, isAssignee: true }
+      return { stampFetched: true, isAssignee: true }
     }
     const run = db.getRun(dispatch.run_id)
     if (
@@ -225,11 +223,11 @@ export function authorizeDispatchBriefAccess(args: {
     )
   }
 
-  // Unattributed local shells (no ORCA_* env) may inspect the brief, but never stamp it fetched.
-  return { stampFetched: false, isAssignee: false }
+  // Shells that stripped ORCA_* env vars (e.g. cmd.exe with core env inherit) have no caller identity.
+  return { stampFetched: true, isAssignee: false }
 }
 
-/** Deliver `orchestration.brief`: authorize caller, refuse inactive attempts for assignees, and stamp verified fetches. */
+/** Deliver `orchestration.brief`: authorize caller, refuse inactive attempts for assignees, and stamp active worker fetches. */
 export function deliverStoredDispatchBrief(args: {
   dispatchId: string
   devMode?: boolean
@@ -259,7 +257,7 @@ export function deliverStoredDispatchBrief(args: {
   if (isAssignee && inactive) {
     throw new OrchestrationError(
       'dispatch_inactive',
-      `Dispatch ${dispatch.id} is no longer active (${dispatch.status}); this worker attempt was stopped — do not start this task.`
+      `Dispatch ${dispatch.id} is no longer active (${dispatch.status}); this worker attempt was stopped, do not start this task.`
     )
   }
   const preamble = buildStoredDispatchBriefPreamble({
@@ -269,10 +267,11 @@ export function deliverStoredDispatchBrief(args: {
     task,
     devMode: args.devMode
   })
-  const fetchedAt = stampFetched
+  const shouldStamp = stampFetched && !inactive
+  const fetchedAt = shouldStamp
     ? db.recordDispatchBriefFetched(dispatch.id)
     : dispatch.brief_fetched_at
-  if (stampFetched) {
+  if (shouldStamp) {
     confirmUnknownWorkerStart(db, dispatch.id)
   }
   return { dispatchId: dispatch.id, taskId: task.id, fetchedAt, preamble }

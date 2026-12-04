@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import {
+  ANTIGRAVITY_ORCHESTRATION_BYPASS_COMMANDS,
+  antigravityOrchestrationSandboxBypassRule,
+  windowsSandboxCliEscalationRule
+} from '../../cli/windows-sandbox-cli-escalation'
 import { buildWindowsDispatchBriefPointer } from '../../orchestration/workers/dispatch-brief-pointer'
 import {
   compactDispatchPromptForStatus,
@@ -81,9 +86,13 @@ describe('sidebar and tab labels for brief-pointer prompts and legacy saved prom
   })
 
   it('recognizes brief-pointer prompts carrying conditional Codex or Antigravity sandbox hints and rejects arbitrary trailing prose', () => {
-    for (const sandboxHint of ['windows-codex', 'antigravity'] as const) {
-      for (const cli of ['orca', 'orca-dev'] as const) {
-        const pointer = buildWindowsDispatchBriefPointer('ctx_7a1e3c9b4d2f', cli, { sandboxHint })
+    for (const cli of ['orca', 'orca-dev'] as const) {
+      const base = buildWindowsDispatchBriefPointer('ctx_7a1e3c9b4d2f', cli)
+      const hintedPointers = [
+        `${base} ${windowsSandboxCliEscalationRule(cli, 'worker_done')}`,
+        `${base} ${antigravityOrchestrationSandboxBypassRule(cli, ['brief', ...ANTIGRAVITY_ORCHESTRATION_BYPASS_COMMANDS])}`
+      ]
+      for (const pointer of hintedPointers) {
         expect(getOrcaDispatchBriefPointerDispatchId(pointer)).toBe('ctx_7a1e3c9b4d2f')
         expect(isOrcaDispatchPrompt(pointer)).toBe(true)
         expect(
