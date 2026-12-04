@@ -73,7 +73,7 @@ async function retargetChatBoundAutomations(
   autos: ReturnType<typeof chatAutomations>
 ) {
   const entries = autos.flatMap((a) => {
-    if (!a.bot?.chat || a.bot.chat.homeIfGone) {
+    if (!a.bot?.chat) {
       return []
     }
     const { chat: _drop, ...bot } = a.bot

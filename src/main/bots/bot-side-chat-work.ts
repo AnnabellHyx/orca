@@ -144,8 +144,10 @@ export function readSideChatRuns(
   let hasActiveRuns = Boolean(runIds.length || workers.length)
   if (!hasActiveRuns && includeCreated && fromIds.length) {
     const q = sqlIn(fromIds.map((id) => `session:${id}`))
-    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM question_threads WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 LIMIT 1`
-    hasActiveRuns = db.db.prepare(qSql).get(...q.args, ...q.args, ...q.args) !== undefined
+    const f = sqlIn(fromIds)
+    const qSql = `SELECT 1 FROM bot_requests WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM question_threads WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM remote_owned_questions WHERE taken_by ${q.clause} AND awaiting = 1 UNION ALL SELECT 1 FROM tasks t CROSS JOIN remote_placements rp ON rp.task_id = t.id CROSS JOIN remote_run_links l ON l.conversation_id = rp.conversation_id WHERE t.status = 'dispatched' AND rp.creator_orca_session_id ${f.clause} AND rp.state = 'reserved' AND l.state = 'open' LIMIT 1`
+    hasActiveRuns =
+      db.db.prepare(qSql).get(...q.args, ...q.args, ...q.args, ...f.args) !== undefined
   }
   const finishedRunIds = bound.filter((id) => !activeRunSet.has(id))
   return { runIds, finishedRunIds, workers, hasActiveRuns }
@@ -251,7 +253,7 @@ export async function isFailureUnrecovered(
   const host = getStructuredAgentSessionHost()
   const isTurn = kind === 'turn'
   const rec = (s: ReturnType<NonNullable<typeof host>['readStatusSummary']>) =>
-    s?.status === 'working' || Boolean(isTurn && s?.turnOutcome && s.turnOutcome !== 'failure')
+    s?.status === 'working' || Boolean(isTurn && s?.turnOutcome === 'success')
   if (rec(host?.readStatusSummary?.(sessionId))) {
     return false
   }
