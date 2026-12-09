@@ -5,6 +5,7 @@
 import type * as React from 'react'
 import type { BotItemWaitingLine } from './bot-item-question-answers'
 import type { BotItem } from './bot-items'
+import type { BotItemPendingComment } from './bot-item-pending-comments'
 
 /** The box's "Replying to" on its line: closed (×), and how to close or reopen it. */
 export type BotItemReplyMarkState = Pick<BotItemReplyTarget, 'hidden' | 'hide' | 'show'>
@@ -68,11 +69,28 @@ export const sessionBotItemReplyTargets: BotItemReplyTargetStore = {
 }
 
 /** Words the app puts back in an empty box (a refused reply's) answer no question, whether or not a
- *  box is open: set before the draft is written, so an open box reads it as it shows the words. */
-export function putBackBotItemReplyTarget(store: BotItemReplyTargetStore, scope: string): void {
+ *  box is open, unless `lineId` names the line they answered (a reply refused for its image, while
+ *  its question still waits): the box names it again, until that question is replaced. Set before the
+ *  draft is written, so an open box reads it as it shows the words. */
+export function putBackBotItemReplyTarget(
+  store: BotItemReplyTargetStore,
+  scope: string,
+  lineId: string | null = null
+): void {
   const key = botItemReplyTargetKey(scope)
   const hidden = parseKept(store.read(key))?.hidden ?? null
-  store.write(key, serializeKept({ bound: 'none', wasEmpty: false, hidden }))
+  const bound: Bound = lineId ? { id: lineId, explicit: false } : 'none'
+  store.write(key, serializeKept({ bound, wasEmpty: false, hidden }))
+}
+
+/** The box line a returned reply answered: a lone question's, named as the box names it. Null for an
+ *  answer to an ask of several (its picks stay on the card; only words that answered none come back)
+ *  or a comment of its own. */
+export function botItemReturnedReplyLineId({
+  origin,
+  intent
+}: Pick<BotItemPendingComment, 'origin' | 'intent'>): string | null {
+  return origin && (!intent || intent.shape.decisions.length < 2) ? `${origin}:0` : null
 }
 
 /** The item is read (with its Activity) and waits on no question, so the box's kept lines are gone. */

@@ -65,7 +65,10 @@ function replacedAsk(key: string) {
         entry.questionId === null ? undefined : (parseBotItemEventId(entry.questionId) ?? undefined)
       ),
     failed: () => {},
-    returnText: (text, entry) => returned.push(botItemRefusedReplyText(entry.intent, text, '')),
+    returnText: (text, entry) => {
+      returned.push(botItemRefusedReplyText(entry.intent, text, ''))
+      return true
+    },
     refresh: () => {
       refreshes += 1
     },

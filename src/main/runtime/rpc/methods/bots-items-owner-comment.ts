@@ -3,6 +3,8 @@ import { AGENT_SESSION_ATTACHMENTS_DIR_NAME } from '../../../../shared/agent-ses
 import { botItemEventId, parseBotItemEventId } from '../../../../shared/bots/bot-items'
 import { BotItemsOwnerComment } from '../../../../shared/rpc-contract/bots-items-params'
 import { admitBotItemCommentAttachments } from '../../../bots/bot-item-comment-attachments'
+import { BotItemError } from '../../../bots/bot-item-error'
+import { botFailureEnglish, readBotFailure } from '../../../../shared/bots/bot-failure-copy'
 import { rememberAdmittedCommentClaim } from '../../../bots/bot-item-comment-admitted-claims'
 import type { BotItemOwnerActor } from '../../../bots/bot-items-input'
 import type { BotItemsRemote } from '../../../bots/bot-items-ops'
@@ -75,6 +77,8 @@ async function postOwnerComment(
     // A concurrent retry can have committed while admission was in flight.
     const prior = await posted()
     if (prior === null) {
+      // The owner sees only "Not sent": keep the reason (a code and a file name, never a path).
+      console.warn('[bots] items: comment refused', refusalCode(error))
       throw error
     }
     return prior
@@ -98,4 +102,15 @@ async function postOwnerComment(
     rememberAdmittedCommentClaim(store, outcome.eventId, attached.claimed)
   }
   return outcome.eventId
+}
+
+function refusalCode(error: unknown): string {
+  if (!(error instanceof BotItemError)) {
+    return error instanceof Error ? error.name : 'unknown'
+  }
+  const { data } = error
+  const failure = readBotFailure(
+    typeof data === 'object' && data !== null && 'botFailure' in data ? data.botFailure : undefined
+  )
+  return failure ? `${failure.code}: ${botFailureEnglish(failure)}` : error.code
 }

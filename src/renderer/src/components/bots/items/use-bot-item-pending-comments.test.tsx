@@ -4,10 +4,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { botItemAskText } from '../../../../../shared/bots/bot-item-ask'
 import type { BotItem, BotItemEvent } from '../../../../../shared/bots/bot-items'
 import { readNativeChatComposerDraft } from '../../native-chat/drafts/native-chat-composer-draft-store'
-import { writeNativeChatDraftCache } from '../../native-chat/drafts/native-chat-draft-views'
+import {
+  readNativeChatDraftCache,
+  writeNativeChatDraftCache
+} from '../../native-chat/drafts/native-chat-draft-views'
+import { botItemReplyTargetKey } from '../../../../../shared/bots/bot-item-reply-target'
 import { botItemCommentDraftScope } from './bot-item-comment-draft'
 import { useBotItemPendingComments } from './use-bot-item-pending-comments'
 import { useBotItemView } from './use-bot-item-view'
+import { RuntimeRpcCallError } from '@/runtime/rpc/calls/runtime-rpc-result'
 
 const host = vi.hoisted(() => ({
   showBotItem: vi.fn(),
@@ -19,7 +24,10 @@ vi.mock('./use-bot-items', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 vi.mock('../bot-host-capability', () => ({ botHostTakes: () => true }))
-vi.mock('../bot-presentation', () => ({ botErrorMessage: (error: unknown) => String(error) }))
+vi.mock('../bot-presentation', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  botErrorMessage: (error: unknown) => String(error)
+}))
 vi.mock('@/i18n/use-translate', () => ({
   useTranslate: () => (_key: string, fallback: string) => fallback
 }))
@@ -73,7 +81,10 @@ function hostAsks(uid: string, ask: BotItemEvent): void {
 }
 
 // A reply on its way: the test settles it when the host answers.
-let settle: { refuse: (code: string) => void } | null = null
+let settle: {
+  refuse: (code: string) => void
+  reject: (error: Error) => void
+} | null = null
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -93,7 +104,8 @@ beforeEach(() => {
     () =>
       new Promise((_resolve, reject) => {
         settle = {
-          refuse: (code) => reject(Object.assign(new Error(code), { code }))
+          refuse: (code) => reject(Object.assign(new Error(code), { code })),
+          reject
         }
       })
   )
@@ -159,6 +171,10 @@ it('keeps what the owner typed since, and still reads the later ask', async () =
   expect(readNativeChatComposerDraft(botItemCommentDraftScope(bot, uid)).text).toBe(
     'something else'
   )
+  // The refused words aren't lost: they stay in Activity as a failed comment.
+  expect(
+    reopened.result.current.pending.shown.map(({ event, failed }) => [event.data.text, failed])
+  ).toEqual([['Yes', true]])
   expect(host.commentOnBotItem).toHaveBeenCalledTimes(1)
 })
 
@@ -191,4 +207,37 @@ it('reads the later ask in the same view, and leaves other failures to Retry', a
   hostAsks(uid, askEvent('e3', 'Merge PR #22 and #23?'))
   await act(async () => settle!.refuse('item_changed'))
   await shown(view, (read) => read.item?.waitingAsk === 'e3')
+})
+
+it('puts a reply whose image can no longer be read back in the box instead of offering Retry', async () => {
+  const uid = 'image-gone'
+  hostAsks(uid, askEvent('e2', 'Merge PR #22?'))
+  const view = openItem(uid)
+  await shown(view, (read) => read.eventsRead)
+  act(() => view.result.current.pending.send('Yes', ['/cache/mac_1.png'], 'e2', 'e2'))
+  await waitFor(() => expect(host.commentOnBotItem).toHaveBeenCalledTimes(1))
+  const failure = { code: 'attachmentUnreadable', params: { name: 'mac_1.png' } }
+  await act(async () =>
+    settle!.reject(
+      new RuntimeRpcCallError({
+        id: '1',
+        ok: false,
+        error: {
+          code: 'invalid_argument',
+          message: "mac_1.png can't be read.",
+          data: { botFailure: failure }
+        }
+      })
+    )
+  )
+  // The same path would be refused again: the answer goes back to the box to send with a new image,
+  // still replying to the question it answered.
+  expect(view.result.current.pending.shown).toEqual([])
+  const scope = botItemCommentDraftScope(bot, uid)
+  expect(readNativeChatComposerDraft(scope).text).toBe('Yes')
+  expect(JSON.parse(readNativeChatDraftCache(botItemReplyTargetKey(scope))).bound).toEqual({
+    id: 'e2:0',
+    explicit: false
+  })
+  expect(host.commentOnBotItem).toHaveBeenCalledTimes(1)
 })

@@ -21,7 +21,7 @@ function delivery(
   return {
     post,
     failed: () => {},
-    returnText: () => {},
+    returnText: () => true,
     refresh: () => {},
     requestIds: true,
     questionIds,

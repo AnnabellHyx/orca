@@ -11,7 +11,10 @@ const usePendingComments = createBotItemPendingCommentsHook({ useEffect, useSync
 const bot = { id: 'agent', hostId: 'local' } as const
 
 // A typed reply to a question the agent has since replaced: the host refuses it.
-async function refusedReply(uid: string, typedSince: string): Promise<string> {
+async function refusedReply(
+  uid: string,
+  typedSince: string
+): Promise<{ box: string; kept: string[] }> {
   const scope = botItemCommentDraftScope(bot, uid)
   const hook = renderHook(() =>
     usePendingComments(uid, [], {
@@ -29,14 +32,22 @@ async function refusedReply(uid: string, typedSince: string): Promise<string> {
     hook.result.current.send('the internal ones', [], null, 'e2')
     writeNativeChatDraftCache(scope, typedSince)
   })
-  expect(hook.result.current.shown).toEqual([])
-  return readNativeChatComposerDraft(scope).text
+  return {
+    box: readNativeChatComposerDraft(scope).text,
+    kept: hook.result.current.shown.map(
+      (entry) => `${String(entry.event.data.text)}:${entry.failed}`
+    )
+  }
 }
 
 it('puts a refused reply back in an empty comment box', async () => {
-  expect(await refusedReply('empty', '')).toBe('the internal ones')
+  expect(await refusedReply('empty', '')).toEqual({ box: 'the internal ones', kept: [] })
 })
 
-it('keeps what the owner typed after sending', async () => {
-  expect(await refusedReply('typed', 'something else')).toBe('something else')
+it('keeps what the owner typed after sending, and the refused words as a failed comment', async () => {
+  // The box can't take them without overwriting the new draft: they stay in Activity, not lost.
+  expect(await refusedReply('typed', 'something else')).toEqual({
+    box: 'something else',
+    kept: ['the internal ones:true']
+  })
 })

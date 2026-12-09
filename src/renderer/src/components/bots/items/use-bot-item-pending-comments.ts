@@ -16,8 +16,9 @@ import {
   type BotItemPendingComments
 } from '../../../../../shared/bots/bot-item-pending-comments'
 import { botItemRefusedReplyText } from '../../../../../shared/bots/bot-item-refused-reply'
+import { botItemReturnedReplyLineId } from '../../../../../shared/bots/bot-item-reply-target'
 import { useTranslate } from '@/i18n/use-translate'
-import { botErrorMessage } from '../bot-presentation'
+import { botErrorMessage, botFailureOf } from '../bot-presentation'
 import { botHostTakes } from '../bot-host-capability'
 import { commentOnBotItem } from './use-bot-items'
 import { returnBotItemCommentDraft } from './bot-item-comment-draft'
@@ -52,13 +53,24 @@ export function useBotItemPendingComments(
           ? t('bots.items.ask.replaced', 'The agent asked a new question. Read it, then reply.')
           : botErrorMessage(error)
       ),
+    // Its image is gone (a temporary file deleted before Send) or swept: a Retry would resend the same path.
+    unsendable: (error) => {
+      const code = botFailureOf(error)?.code
+      return code === 'attachmentUnreadable' || code === 'attachmentExpired'
+    },
     // An ask of several keeps its picks held for its card's recovery row; only the words they don't
-    // keep go back to the box.
-    returnText: (text, { intent }) => {
+    // keep go back to the box. A reply refused for its image still answers its question, if waiting.
+    returnText: (text, entry, replaced) => {
+      const { intent } = entry
       const held = intent
         ? readNativeChatDraftCache(botItemHeldAnswersScope(bot, uid, intent.askId))
         : ''
-      returnBotItemCommentDraft(bot, uid, botItemRefusedReplyText(intent, text, held))
+      return returnBotItemCommentDraft(
+        bot,
+        uid,
+        botItemRefusedReplyText(intent, text, held),
+        replaced ? null : botItemReturnedReplyLineId(entry)
+      )
     },
     // The host has a question the item's view hasn't read: the view open now (maybe not the one this
     // was sent from, after Back and the item again) reads it, so its box stops naming the old one.

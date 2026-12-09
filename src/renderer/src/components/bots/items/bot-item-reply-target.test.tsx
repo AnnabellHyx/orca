@@ -382,6 +382,29 @@ describe.each([
   })
 })
 
+describe('a desktop reply refused for its image, put back in the emptied box', () => {
+  it.each([
+    ['names its question while that question still waits', needsYou(A), [A], `${A.id}:0`],
+    ['names none once the question was replaced', needsYou(B), [A, B], null]
+  ] as const)('%s', (_name, item, events, line) => {
+    const uid = `image-refused-${line ?? 'replaced'}`
+    open(uid)
+    cleanup()
+    updateNativeChatComposerDraft(botItemCommentDraftScope(bot, uid), { text: '' }, 'immediate')
+    expect(returnBotItemCommentDraft(bot, uid, 'refused words', `${A.id}:0`)).toBe(true)
+    const again = desktop(uid, { item, events })
+    expect(again.line()?.id ?? null).toBe(line)
+    again.send()
+    expect(again.posted).toEqual([
+      line ? { questionId: A.id, plain: false } : { questionId: undefined, plain: true }
+    ])
+  })
+
+  function open(uid: string): void {
+    desktop(uid, { item: needsYou(A), events: [A] }).type('words')
+  }
+})
+
 it('a desktop box open before the saved drafts load takes their target and ×', async () => {
   const before = await launchDesktop(new Map())
   await before.type('words')

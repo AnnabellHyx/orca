@@ -10,13 +10,15 @@ import { readPhoneBotItemHeldAnswers } from './use-phone-bot-item-question-steps
 /** A replaced question's reply, dropped: what its ask's held answers don't keep goes to the item's
  *  comment box (`draftKey`), a card's answers too, so none is lost. `key`: the item on its host. */
 export function phoneBotItemReturnText(key: string, draftKey: string) {
-  return (text: string, { intent }: BotItemPendingComment): void => {
+  return (text: string, { intent }: BotItemPendingComment): boolean => {
     const held = intent ? readPhoneBotItemHeldAnswers(key, intent.askId) : ''
     const words = botItemRefusedReplyText(intent, text, held)
     // Into an empty box, the words answer no question; after a draft, they take the draft's.
     if (words.trim() && !botItemCommentDrafts.get(draftKey)?.trim()) {
       putBackBotItemReplyTarget(sessionBotItemReplyTargets, key)
     }
+    // Added after any draft typed since, never over it: the words always land.
     returnBotItemCommentDraft(draftKey, words)
+    return true
   }
 }

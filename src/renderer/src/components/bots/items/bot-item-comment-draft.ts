@@ -24,12 +24,23 @@ export const botItemReplyTargetDrafts: BotItemReplyTargetStore = {
   subscribe: subscribeToNativeChatComposerDraft
 }
 
-/** Puts a dropped comment's words back in the box, unless the owner has typed or attached since. */
-export function returnBotItemCommentDraft(bot: BotRef, uid: string, text: string): void {
+/** Puts a dropped comment's words back in the box, answering `lineId` (else no line), unless the
+ *  owner has typed or attached since: false then, so the caller keeps them elsewhere. */
+export function returnBotItemCommentDraft(
+  bot: BotRef,
+  uid: string,
+  text: string,
+  lineId: string | null = null
+): boolean {
+  if (!text.trim()) {
+    return true
+  }
   const scope = botItemCommentDraftScope(bot, uid)
   const draft = readNativeChatComposerDraft(scope)
-  if (text.trim() && !draft.text.trim() && draft.images.length === 0) {
-    putBackBotItemReplyTarget(botItemReplyTargetDrafts, scope)
-    writeNativeChatDraftCache(scope, text)
+  if (draft.text.trim() || draft.images.length > 0) {
+    return false
   }
+  putBackBotItemReplyTarget(botItemReplyTargetDrafts, scope, lineId)
+  writeNativeChatDraftCache(scope, text)
+  return true
 }

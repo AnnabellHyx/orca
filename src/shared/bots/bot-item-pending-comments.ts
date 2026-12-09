@@ -120,11 +120,17 @@ export type BotItemPendingCommentDelivery = {
    *  arrived. */
   post: (entry: BotItemPendingComment) => Promise<unknown>
   /** Says why a comment wasn't sent; it stays with Retry, unless it answered a question the agent
-   *  has since replaced (`replaced`): that one goes, as a Retry would fail the same way. */
+   *  has since replaced (`replaced`) or `unsendable` says so: that one goes back to the box
+   *  (`returnText`), as a Retry would fail the same way. */
   failed: (error: unknown, replaced: boolean) => void
-  /** A replaced question's reply, dropped: what `botItemRefusedReplyText` gives back of it goes to
-   *  the comment box. */
-  returnText: (text: string, entry: BotItemPendingComment) => void
+  /** A refusal no Retry can get past (an image that can no longer be read): the comment goes back to
+   *  the box, like a replaced question's reply. */
+  unsendable?: (error: unknown) => boolean
+  /** A dropped reply (a replaced question's, or an unsendable one): what `botItemRefusedReplyText`
+   *  gives back of it goes to the comment box. False: the box has a draft of the owner's that the words
+   *  can't join, so the comment stays as refused, its words kept (a Retry, refused the same way, tries
+   *  the box again). */
+  returnText: (text: string, entry: BotItemPendingComment, replaced: boolean) => boolean
   /** Re-reads the item after a replaced question's refusal, so the box names the ask the host waits
    *  on (its read's `waitingAsk`) even when the loaded events missed the change. */
   refresh: () => void
@@ -225,10 +231,14 @@ function deliver(
       (error: unknown) => {
         const replaced = entry.questionId !== null && hostCode(error) === 'item_changed'
         delivery.failed(error, replaced)
+        const returned =
+          (replaced || delivery.unsendable?.(error) === true) &&
+          delivery.returnText(botItemPendingCommentText(entry), entry, replaced)
         if (replaced) {
-          update(key, id, null)
-          delivery.returnText(botItemPendingCommentText(entry), entry)
           delivery.refresh()
+        }
+        if (returned) {
+          update(key, id, null)
           return
         }
         update(key, id, {
